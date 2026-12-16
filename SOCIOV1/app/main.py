@@ -263,8 +263,14 @@ async def keys_page(request: Request):
 @app.post("/keys/add")
 async def keys_add(api_key: str = Form(...), label: str = Form(""),
                    rpm_limit: int = Form(config.DEFAULT_RPM_PER_KEY)):
-    db().execute("INSERT INTO api_keys(api_key, label, rpm_limit) VALUES (?, ?, ?)",
-                 (api_key.strip(), label.strip(), max(1, rpm_limit)))
+    keys = [line.strip() for line in api_key.splitlines() if line.strip()]
+    added = 0
+    for i, key in enumerate(keys):
+        key_label = label.strip() or "clé"
+        suffix = f" {i + 1}" if len(keys) > 1 else ""
+        db().execute("INSERT INTO api_keys(api_key, label, rpm_limit) VALUES (?, ?, ?)",
+                     (key, f"{key_label}{suffix}", max(1, rpm_limit)))
+        added += 1
     db().commit()
     return RedirectResponse("/keys", status_code=303)
 
