@@ -178,25 +178,39 @@ class Dispatcher:
 
     async def chat(self, messages: list[dict], model: str | None = None,
                    max_tokens: int = 2000, temperature: float = 0.7,
-                   user_id: int | None = None) -> str:
+                   user_id: int | None = None,
+                   max_continuations: int = 3) -> str:
+        """Chat avec continuation automatique : si la réponse est coupée par la
+        fenêtre max de tokens (finish_reason='length'), on demande la suite
+        jusqu'à max_continuations fois et on recolle les morceaux."""
         models = [model] if model else [config.AGNES_TEXT_MODEL,
                                         config.AGNES_TEXT_MODEL_FALLBACK]
         last_error: Exception | None = None
         for m in models:
             try:
-                data = await self._attempt_all(
-                    "chat",
-                    lambda m=m: {"model": m, "messages": messages,
-                                 "max_tokens": max_tokens,
-                                 "temperature": temperature},
-                    config.AGNES_CHAT_URL, config.CHAT_TIMEOUT, user_id,
-                )
-                content = data["choices"][0]["message"]["content"]
-                if isinstance(content, list):
-                    content = " ".join(
-                        p.get("text", "") for p in content if isinstance(p, dict)
+                work = [dict(x) for x in messages]
+                parts: list[str] = []
+                for _ in range(max_continuations + 1):
+                    data = await self._attempt_all(
+                        "chat",
+                        lambda m=m, w=work: {"model": m, "messages": w,
+                                             "max_tokens": max_tokens,
+                                             "temperature": temperature},
+                        config.AGNES_CHAT_URL, config.CHAT_TIMEOUT, user_id,
                     )
-                return content
+                    choice = data["choices"][0]
+                    content = choice["message"]["content"]
+                    if isinstance(content, list):
+                        content = " ".join(
+                            p.get("text", "") for p in content if isinstance(p, dict)
+                        )
+                    parts.append(content)
+                    if choice.get("finish_reason") != "length":
+                        break
+                    work.append({"role": "assistant", "content": content})
+                    work.append({"role": "user", "content":
+                                 "Continue exactement là où tu t'es arrêté, sans répéter."})
+                return "".join(parts)
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
         raise RuntimeError(f"Chat impossible : {last_error}")

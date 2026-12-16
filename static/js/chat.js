@@ -35,7 +35,26 @@ function addMessage(role,content,meta={},animate=true){
   const box=document.getElementById('messages');
   const div=document.createElement('div');
   div.className='msg '+role;
-  if(animate && role==='assistant'){ typeInto(div,content); } else { div.textContent=content; }
+  if(meta.image){
+    const img=document.createElement('img');
+    img.src=meta.image.startsWith('/')?meta.image:('/'+meta.image);
+    img.className='msg-image'; img.loading='lazy';
+    div.appendChild(img);
+    if(meta.auto){ const tag=document.createElement('div'); tag.className='meta'; tag.textContent='🖼️ image générée automatiquement'; div.appendChild(tag); }
+  }
+  if(meta.image && !content){ scrollBottom(); box.appendChild(div); return div; }
+  if(animate && role==='assistant'){ typeInto(div,content, meta.image?0:8); } else {
+    const span=document.createElement('span'); span.textContent=content; div.appendChild(span);
+  }
+  if(meta.qcm && meta.options){
+    const opts=document.createElement('div'); opts.className='qcm-opts';
+    meta.options.forEach(o=>{
+      const b=document.createElement('button'); b.className='btn sm ghost'; b.textContent=o;
+      b.onclick=()=>{ document.getElementById('chat-text').value=o; document.getElementById('chat-form').requestSubmit(); };
+      opts.appendChild(b);
+    });
+    div.appendChild(opts);
+  }
   if(meta.pattern && meta.pattern!=='single'){
     const metaEl=document.createElement('div'); metaEl.className='meta';
     const steps=(meta.steps||[]).length;
@@ -45,6 +64,34 @@ function addMessage(role,content,meta={},animate=true){
   box.appendChild(div);
   scrollBottom();
   return div;
+}
+
+let pendingImage=null;
+function clearImage(){ pendingImage=null; document.getElementById('chat-image').value=''; document.getElementById('img-preview').classList.add('hidden'); }
+document.getElementById('chat-image').onchange=e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const reader=new FileReader();
+  reader.onload=()=>{
+    pendingImage=reader.result;
+    document.getElementById('img-preview-src').src=pendingImage;
+    document.getElementById('img-preview').classList.remove('hidden');
+  };
+  reader.readAsDataURL(f);
+};
+
+async function makeQcm(){
+  if(!currentDrawer) return;
+  toast('📋 Génération du QCM…');
+  try{
+    const j=await api(`/api/drawers/${currentDrawer}/qcm`,{method:'POST',body:JSON.stringify({})});
+    addMessage('assistant', j.qcm.question, {qcm:true, options:j.qcm.options}, false);
+  }catch(e){ toast('Erreur : '+e.message,'error'); }
+}
+
+async function loadTools(){
+  const tools=await api('/api/presets?category=tool');
+  const sel=document.getElementById('tool-select');
+  sel.innerHTML='<option value="">Outil…</option>'+tools.map(t=>`<option value="${t.slug}" title="${t.description||''}">${t.name}</option>`).join('');
 }
 
 function scrollBottom(){
@@ -106,19 +153,24 @@ async function learn(){
 document.getElementById('chat-form').onsubmit=async e=>{
   e.preventDefault();
   const input=document.getElementById('chat-text');
-  const text=input.value.trim(); if(!text||!currentDrawer) return;
+  const text=input.value.trim();
+  if((!text&&!pendingImage)||!currentDrawer) return;
   input.value='';
-  addMessage('user',text);
+  if(pendingImage){ addMessage('user',text||'(image jointe)',{image:pendingImage},{animate:false}); }
+  else addMessage('user',text);
+  const image=pendingImage; clearImage();
   const thinking=addMessage('assistant thinking',"⏳ L'escadrille d'agents réfléchit…",{},{animate:false});
   const btn=document.getElementById('send-btn'); btn.disabled=true;
   try{
     const j=await api('/api/chat',{method:'POST',body:JSON.stringify({
-      drawer_id:currentDrawer,message:text,
+      drawer_id:currentDrawer,message:text,image:image||null,
       pattern:document.getElementById('pattern-select').value,
       preset:document.getElementById('preset-select').value||null,
+      tool:document.getElementById('tool-select').value||null,
     })});
     thinking.remove();
     addMessage('assistant',j.reply,{pattern:j.pattern,steps:j.steps,avg_score:j.avg_score});
+    if(j.auto_image){ addMessage('assistant','',{image:j.auto_image,auto:true},{animate:false}); }
     loadDrawers(); loadMemory();
   }catch(err){ thinking.remove(); addMessage('assistant','❌ '+err.message); }
   btn.disabled=false;
@@ -130,4 +182,4 @@ document.getElementById('chat-text').addEventListener('keydown',e=>{
 document.getElementById('drawer-select').onchange=e=>{ currentDrawer=+e.target.value; loadMessages(); loadMemory(); };
 
 const USER=document.querySelector('.nav-user .chip')?.textContent.trim()||'';
-loadDrawers(); loadPresets(); loadSide();
+loadDrawers(); loadPresets(); loadTools(); loadSide();

@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import time
 import uuid
 from pathlib import Path
 
@@ -264,12 +266,37 @@ async def chat(request: Request):
     message = (form.get("message") or "").strip()
     pattern = form.get("pattern") or "single"
     preset_slug = form.get("preset")
-    if not message:
+    tool_slug = form.get("tool")
+    image_dataurl = form.get("image")
+    if not message and not image_dataurl:
         raise HTTPException(400, "Message vide")
 
     conn = db()
-    conn.execute("INSERT INTO messages(drawer_id, role, content) VALUES (?, 'user', ?)",
-                 (drawer_id, message))
+
+    # --- Image jointe (img→txt) : sauvegarde locale puis analyse multi-modale ---
+    image_path = None
+    if image_dataurl and image_dataurl.startswith("data:image/"):
+        try:
+            header, b64 = image_dataurl.split(",", 1)
+            raw = base64.b64decode(b64)
+            ext = "png" if "png" in header else "jpg"
+            name = f"{int(time.time())}_{uuid.uuid4().hex[:8]}.{ext}"
+            updir = config.MEDIA_DIR / "uploads"
+            updir.mkdir(parents=True, exist_ok=True)
+            (updir / name).write_bytes(raw)
+            image_path = f"media/uploads/{name}"
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(400, f"Image invalide : {exc}")
+    elif image_dataurl:
+        raise HTTPException(400, "Seules les images sont acceptées")
+
+    conn.execute(
+        "INSERT INTO messages(drawer_id, role, content, kind, meta_json)"
+        " VALUES (?, 'user', ?, ?, ?)",
+        (drawer_id, message or "(image jointe)",
+         "image_user" if image_path else "text",
+         json.dumps({"image": image_path}, ensure_ascii=False) if image_path else "{}"),
+    )
     conn.commit()
 
     preset_config = None
@@ -279,13 +306,40 @@ async def chat(request: Request):
         if row:
             preset_config = json.loads(row["config_json"] or "{}")
 
+    tool_config = None
+    if tool_slug:
+        row = conn.execute("SELECT config_json FROM presets WHERE category='tool' AND slug=?",
+                           (tool_slug,)).fetchone()
+        if row:
+            tool_config = json.loads(row["config_json"] or "{}")
+
+    effective_message = message
+    if tool_config and message:
+        if tool_config.get("mode") == "storyboard":
+            items = tool_config.get("items", [])
+            effective_message = (
+                "Décline la scène suivante en storyboard avec exactement ces plans : "
+                + ", ".join(items)
+                + f". Pour chaque plan, donne un prompt image anglais prêt à générer.\nScène : {message}"
+            )
+        elif tool_config.get("prefix"):
+            effective_message = tool_config["prefix"] + message
+
     if pattern in ("single",) and not preset_slug:
         history = build_context(drawer_id, user["id"])
-        history.append({"role": "user", "content": message})
+        if image_path:
+            dataurl = "data:image/png;base64," + base64.b64encode(
+                (BASE / image_path).read_bytes()).decode()
+            history.append({"role": "user", "content": [
+                {"type": "text", "text": effective_message or "Décris et analyse cette image en détail."},
+                {"type": "image_url", "image_url": {"url": dataurl}},
+            ]})
+        else:
+            history.append({"role": "user", "content": effective_message})
         reply = await dispatcher.chat(history, user_id=user["id"])
         result = {"pattern": "single", "steps": [], "final": reply}
     else:
-        result = await agents.run_pattern(user["id"], drawer_id, message, pattern,
+        result = await agents.run_pattern(user["id"], drawer_id, effective_message, pattern,
                                           preset_config)
     reply = result.get("final") or result["steps"][-1]["output"]
 
@@ -297,9 +351,63 @@ async def chat(request: Request):
                     ensure_ascii=False)),
     )
     conn.commit()
+
+    # --- Mode auto : l'IA génère une image à partir du contexte de sa réponse ---
+    auto_image = None
+    if config.get_setting(conn, "auto_image_mode", "0") == "1" and len(reply) > 60:
+        try:
+            iprompt = await dispatcher.chat([
+                {"role": "system", "content": "Converts this into ONE vivid English image"
+                 " prompt (max 60 words). Return ONLY the prompt."},
+                {"role": "user", "content": reply[:800]},
+            ], max_tokens=120, user_id=user["id"])
+            data, model = await dispatcher.image(iprompt, "1024x1024", user_id=user["id"])
+            path = bulk.save_image_bytes(data)
+            conn.execute(
+                "INSERT INTO images(job_id, user_id, prompt, style_slug, model, file_path)"
+                " VALUES (NULL, ?, ?, NULL, ?, ?)",
+                (user["id"], iprompt, model, path),
+            )
+            conn.execute(
+                "INSERT INTO messages(drawer_id, role, content, kind, meta_json)"
+                " VALUES (?, 'assistant', ?, 'image', ?)",
+                (drawer_id, iprompt,
+                 json.dumps({"image": "/" + path, "auto": True}, ensure_ascii=False)),
+            )
+            conn.commit()
+            auto_image = "/" + path
+        except Exception:  # noqa: BLE001
+            pass
+
     asyncio.ensure_future(maybe_summarize(drawer_id))
     return {"ok": True, "reply": reply, "pattern": result["pattern"],
-            "steps": result.get("steps", []), "avg_score": result.get("avg_score")}
+            "steps": result.get("steps", []), "avg_score": result.get("avg_score"),
+            "image_path": image_path, "auto_image": auto_image}
+
+
+@app.post("/api/drawers/{drawer_id}/qcm")
+async def make_qcm(drawer_id: int, request: Request):
+    """QCM généré par l'IA depuis le contexte du tiroir."""
+    user = security.require_user(request)
+    history = build_context(drawer_id, user["id"])
+    history.append({"role": "user", "content":
+        "Génère UN QCM pour tester/sonder l'utilisateur sur ce qui précède. Réponds "
+        'UNIQUEMENT en JSON : {"question": "...", "options": ["A", "B", "C", "D"]}'})
+    raw = await dispatcher.chat(history, max_tokens=400, user_id=user["id"])
+    try:
+        s, e = raw.find("{"), raw.rfind("}")
+        qcm = json.loads(raw[s:e + 1])
+    except (ValueError, TypeError):
+        raise HTTPException(502, "QCM illisible, réessaie")
+    conn = db()
+    conn.execute(
+        "INSERT INTO messages(drawer_id, role, content, kind, meta_json)"
+        " VALUES (?, 'assistant', ?, 'qcm', ?)",
+        (drawer_id, qcm.get("question", ""),
+         json.dumps(qcm, ensure_ascii=False)),
+    )
+    conn.commit()
+    return {"ok": True, "qcm": qcm}
 
 
 @app.post("/api/drawers/{drawer_id}/learn")

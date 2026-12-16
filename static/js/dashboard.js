@@ -28,7 +28,7 @@ async function refresh(){
     <td>${k.tokens_total||0}</td><td>${k.images_total||0}</td>
     <td>${k.in_flight||0}</td>
     <td><span class="tag ${k.quarantined?'warn':'ok'}">${k.quarantined?'QUARANTAINE':'PRÊTE'}</span></td>
-  </tr>`).join('')||'<tr><td colspan="10" class="muted">Aucune clé — passez par l'Admin.</td></tr>';
+  </tr>`).join('')||'<tr><td colspan="10" class="muted">Aucune clé — passez par l\'Admin.</td></tr>';
 
   try{
     const evo=await api('/api/evolution');
