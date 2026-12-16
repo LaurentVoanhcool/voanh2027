@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#050810">
+<meta name="description" content="VOANH Chat — chat LLM universel 1 fichier, réseau mondial via GitHub">
+<title>VOANH CHAT</title>
+<link rel="manifest" href='data:application/manifest+json,{"name":"VOANH Chat","short_name":"VOANH","display":"standalone","start_url":".","background_color":"%23050810","theme_color":"%23050810"}'>
+<style>
+:root{
+  --bg:#050810; --panel:#0a1020; --panel2:#0d1526; --line:#1c2a4a;
+  --cyan:#22d3ee; --violet:#a78bfa; --txt:#d7e3f4; --dim:#7a8db0;
+  --ok:#34d399; --warn:#fbbf24; --err:#f87171; --mono:'Cascadia Code',ui-monospace,Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--txt);font:15px/1.5 system-ui,'Segoe UI',sans-serif;display:flex;flex-direction:column;
+  background-image:radial-gradient(ellipse 80% 50% at 50% -10%,rgba(34,211,238,.08),transparent),
+                   radial-gradient(ellipse 60% 40% at 90% 110%,rgba(167,139,250,.07),transparent)}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:rgba(10,16,32,.7);backdrop-filter:blur(8px);flex-wrap:wrap}
+.logo{font-family:var(--mono);font-weight:700;font-size:17px;letter-spacing:2px;color:var(--cyan);text-shadow:0 0 12px rgba(34,211,238,.6)}
+.logo span{color:var(--violet)}
+#userchip{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim)}
+#userchip img{width:26px;height:26px;border-radius:50%;border:1px solid var(--cyan)}
+nav{display:flex;gap:6px;width:100%}
+nav button{flex:1;background:none;border:1px solid var(--line);color:var(--dim);padding:7px 0;border-radius:8px;cursor:pointer;font-family:var(--mono);font-size:13px;letter-spacing:1px}
+nav button.on{color:var(--cyan);border-color:var(--cyan);box-shadow:0 0 10px rgba(34,211,238,.25) inset}
+main{flex:1;overflow:hidden;display:flex}
+section.tab{display:none;flex:1;flex-direction:column;overflow:hidden}
+section.tab.on{display:flex}
+#messages{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+.msg{max-width:85%;padding:10px 14px;border-radius:12px;font-size:14.5px;word-wrap:break-word}
+.msg.user{align-self:flex-end;background:linear-gradient(135deg,#12305a,#1a1f4d);border:1px solid #2a4a80}
+.msg.assistant{align-self:flex-start;background:var(--panel);border:1px solid var(--line)}
+.msg.assistant p{margin:0 0 6px}
+.msg pre{background:#02040a;border:1px solid var(--line);border-radius:8px;padding:8px;overflow-x:auto;font-family:var(--mono);font-size:12.5px;margin:6px 0}
+.msg code{font-family:var(--mono);font-size:12.5px;color:var(--cyan)}
+.msg pre code{color:var(--txt)}
+#typing{display:none;align-self:flex-start;color:var(--cyan);font-family:var(--mono);font-size:13px;padding:4px 12px}
+#typing i{animation:blink 1s infinite}
+#typing i:nth-child(2){animation-delay:.2s}#typing i:nth-child(3){animation-delay:.4s}
+@keyframes blink{0%,100%{opacity:.2}50%{opacity:1}}
+#inputbar{display:flex;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:var(--panel)}
+#input{flex:1;background:#02040a;border:1px solid var(--line);border-radius:10px;color:var(--txt);padding:11px 14px;font-size:15px;resize:none;outline:none}
+#input:focus{border-color:var(--cyan)}
+button.act{background:linear-gradient(135deg,#0891b2,#7c3aed);border:none;color:#fff;padding:10px 18px;border-radius:10px;cursor:pointer;font-weight:600}
+button.act:disabled{opacity:.5;cursor:wait}
+.iconbtn{background:none;border:1px solid var(--line);color:var(--dim);border-radius:10px;padding:0 14px;cursor:pointer;font-size:16px}
+.iconbtn:hover{color:var(--err);border-color:var(--err)}
+#chatmeta{padding:4px 16px;font-size:11.5px;font-family:var(--mono);color:var(--dim);border-bottom:1px solid var(--line)}
+.panel{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h3{font-family:var(--mono);font-size:13px;letter-spacing:1.5px;color:var(--cyan);margin-bottom:10px;text-transform:uppercase}
+.card p.hint{font-size:12.5px;color:var(--dim);margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input.f,select.f,textarea.f{background:#02040a;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:8px 10px;font-size:13.5px;outline:none;min-width:0}
+input.f:focus,select.f:focus,textarea.f:focus{border-color:var(--violet)}
+input.f{flex:1}
+textarea.f{width:100%;font-family:var(--mono);font-size:12.5px}
+.btn{background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:8px 14px;border-radius:8px;cursor:pointer;font-size:13px}
+.btn:hover{border-color:var(--cyan);color:var(--cyan)}
+.btn.primary{background:linear-gradient(135deg,#0891b2,#7c3aed);border:none;color:#fff;font-weight:600}
+.btn.danger:hover{border-color:var(--err);color:var(--err)}
+.btn.warn:hover{border-color:var(--warn);color:var(--warn)}
+.status{font-size:12.5px;font-family:var(--mono)}
+.status.ok{color:var(--ok)}.status.err{color:var(--err)}.status.warn{color:var(--warn)}
+.kitem{display:flex;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13px}
+.kitem .dot{width:9px;height:9px;border-radius:50%;background:var(--dim)}
+.kitem .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.kitem small{color:var(--dim);font-family:var(--mono)}
+.kitem .grow{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.pcard{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px}
+.pcard .head{display:flex;gap:10px;align-items:center}
+.pcard img{width:40px;height:40px;border-radius:50%;border:1px solid var(--violet)}
+.pcard .login{font-family:var(--mono);color:var(--cyan);font-size:14px}
+.pcard .meta{font-size:11.5px;color:var(--dim);font-family:var(--mono)}
+.pcard .plist{font-size:12px;color:var(--dim)}
+.pcard .plist button{display:block;width:100%;text-align:left;margin-top:4px}
+#log{background:#02040a;border:1px solid var(--line);border-radius:8px;padding:10px;font-family:var(--mono);font-size:11.5px;color:var(--dim);max-height:180px;overflow-y:auto;white-space:pre-wrap}
+#toast{position:fixed;bottom:76px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--cyan);color:var(--txt);padding:10px 18px;border-radius:10px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .3s;z-index:50;max-width:90%}
+#toast.show{opacity:1}
+a{color:var(--cyan)}
+.empty{color:var(--dim);font-size:13px;font-family:var(--mono);text-align:center;padding:20px}
+@media(max-width:640px){
+  header{padding:8px 10px}
+  .msg{max-width:94%}
+  #toast{bottom:90px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">VOANH<span>::</span>CHAT</div>
+  <div id="userchip"></div>
+  <nav>
+    <button data-tab="chat" class="on">CHAT</button>
+    <button data-tab="net">RÉSEAU</button>
+    <button data-tab="set">RÉGLAGES</button>
+  </nav>
+</header>
+<main>
+
+<section class="tab on" id="tab-chat">
+  <div id="chatmeta"></div>
+  <div id="messages"></div>
+  <div id="typing"><i>●</i><i>●</i><i>●</i></div>
+  <div id="inputbar">
+    <button class="iconbtn" id="clear" title="Effacer la conversation">🗑</button>
+    <textarea id="input" rows="1" placeholder="Message… (Entrée pour envoyer)"></textarea>
+    <button class="act" id="send">Envoyer</button>
+  </div>
+</section>
+
+<section class="tab" id="tab-net">
+  <div class="panel">
+    <div class="card">
+      <h3>Identité</h3>
+      <div id="netid" class="status warn">Non connecté — crée un compte GitHub puis colle un PAT dans Réglages.</div>
+      <div class="row" style="margin-top:8px">
+        <a class="btn" href="https://github.com/signup" target="_blank" rel="noopener">S'inscrire sur GitHub</a>
+        <button class="btn" data-goto="set">Connecter mon PAT</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Registre mondial</h3>
+      <p class="hint">Repo public où chaque utilisateur publie son profil (config, prompts) — jamais de clé API.</p>
+      <div class="row"><input class="f" id="registry" placeholder="owner/repo" spellcheck="false"></div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn" id="mkreg">Créer le registre</button>
+        <button class="btn primary" id="publish">Publier mon profil</button>
+        <button class="btn" id="refresh">Actualiser la galerie</button>
+      </div>
+      <div id="regstatus" class="status"></div>
+    </div>
+    <div class="card">
+      <h3>Galerie des profils</h3>
+      <div id="gallery"><div class="empty">Charge…</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="tab" id="tab-set">
+  <div class="panel">
+    <div class="card">
+      <h3>Connexion GitHub (PAT)</h3>
+      <p class="hint">Crée un <b>Personal Access Token fine-grained</b> : github.com → Settings → Developer settings → Fine-grained tokens.
+      Permissions minimales : <b>Contents: Read and Write</b> sur les repos choisis (registre + ton repo d'hébergement). Ne donne jamais l'accès à tous les repos.</p>
+      <div class="row">
+        <input class="f" id="pat" type="password" placeholder="github_pat_… ou ghp_…" spellcheck="false" autocomplete="off">
+        <button class="btn primary" id="patok">Connecter</button>
+        <button class="btn danger" id="patoff">Déconnecter</button>
+      </div>
+      <div id="patstatus" class="status"></div>
+    </div>
+
+    <div class="card">
+      <h3>Clés API (rotation automatique)</h3>
+      <p class="hint">Stockées uniquement dans ce navigateur (localStorage). Jamais publiées, jamais partagées.</p>
+      <div id="keys"></div>
+      <div class="row" style="margin-top:10px">
+        <select class="f" id="kprov" style="flex:0 0 150px"></select>
+        <input class="f" id="kurl" placeholder="URL de base (/v1)" spellcheck="false">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input class="f" id="kmodel" placeholder="Modèle" spellcheck="false">
+        <input class="f" id="kkey" type="password" placeholder="Clé API" spellcheck="false" autocomplete="off">
+        <input class="f" id="klabel" placeholder="Étiquette (optionnel)" style="flex:0 0 140px">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button class="btn primary" id="kadd">Ajouter la clé</button>
+        <button class="btn" id="ktest">Tester la 1ʳᵉ clé</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Prompt système &amp; température</h3>
+      <textarea class="f" id="system" rows="4" placeholder="Tu es VOANH, un assistant…"></textarea>
+      <div class="row" style="margin-top:8px">
+        <label class="status" for="temp">Température</label>
+        <input class="f" id="temp" type="number" min="0" max="2" step="0.1" style="flex:0 0 90px">
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Prompts partagés</h3>
+      <p class="hint">Tes prompts sauvegardés ici sont inclus dans ton profil public (sans clé).</p>
+      <div id="prompts"></div>
+      <div class="row" style="margin-top:8px">
+        <input class="f" id="ptitle" placeholder="Titre" style="flex:0 0 160px">
+        <button class="btn" id="psave">Sauver le prompt système actuel</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Données locales</h3>
+      <div class="row">
+        <button class="btn" id="export">Exporter (sans clés)</button>
+        <label class="btn" style="cursor:pointer">Exporter avec clés<input id="exportkeys" type="checkbox" style="accent-color:var(--cyan)"></label>
+        <button class="btn" id="importbtn">Importer un fichier</button>
+        <input type="file" id="importfile" accept=".json" style="display:none">
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Auto-hébergement (GitHub Pages)</h3>
+      <p class="hint">Publie ce fichier sur ton propre repo GitHub → chat en ligne, installable comme app sur smartphone et PC.
+      Nécessite un PAT avec <b>Contents: RW</b> (+ <b>Pages: RW</b> pour activer Pages automatiquement).</p>
+      <div class="row"><input class="f" id="reponame" placeholder="Nom du repo" value="voanh-chat" style="flex:0 0 200px" spellcheck="false">
+      <button class="btn primary" id="hostbtn">M'héberger</button></div>
+      <pre id="log"></pre>
+    </div>
+  </div>
+</section>
+
+</main>
+<div id="toast"></div>
+
+<script>
+'use strict';
+/* ---------- utils ---------- */
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let toastT;
+function toast(m, ms=3200){ const t=$('toast'); t.textContent=m; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'), ms); }
+function b64enc(s){ const b=new TextEncoder().encode(s); let bin=''; for(let i=0;i<b.length;i+=0x8000) bin+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000)); return btoa(bin); }
+function b64dec(s){ return new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,'')), c=>c.charCodeAt(0))); }
+function logln(m){ const l=$('log'); l.textContent += m+'\n'; l.scrollTop=l.scrollHeight; }
+
+/* ---------- storage ---------- */
+const LS = {
+  get(k,d){ try{ const v=localStorage.getItem('voanh_'+k); return v===null?d:JSON.parse(v); }catch(e){ return d; } },
+  set(k,v){ localStorage.setItem('voanh_'+k, JSON.stringify(v)); },
+  del(k){ localStorage.removeItem('voanh_'+k); }
+};
+
+/* ---------- providers ---------- */
+const PROVIDERS = {
+  agnes:      {name:'Agnes AI',    url:'https://apihub.agnes-ai.com/v1',              model:'agnes-3.0-flash'},
+  openai:     {name:'OpenAI',      url:'https://api.openai.com/v1',                   model:'gpt-4o-mini'},
+  mistral:    {name:'Mistral',     url:'https://api.mistral.ai/v1',                   model:'mistral-small-latest'},
+  groq:       {name:'Groq',        url:'https://api.groq.com/openai/v1',              model:'llama-3.3-70b-versatile'},
+  openrouter: {name:'OpenRouter',  url:'https://openrouter.ai/api/v1',                model:'openrouter/auto'},
+  custom:     {name:'Personnalisé',url:'',                                            model:''}
+};
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('nav button').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.tab)));
+document.querySelectorAll('[data-goto]').forEach(b=>b.addEventListener('click',()=>showTab(b.dataset.goto)));
+function showTab(name){
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on', b.dataset.tab===name));
+  document.querySelectorAll('section.tab').forEach(s=>s.classList.toggle('on', s.id==='tab-'+name));
+  if(name==='net') loadGallery();
+}
+
+/* ---------- keys ---------- */
+function renderKeys(){
+  const keys=LS.get('keys',[]), cur=LS.get('keyCursor',0), box=$('keys'); box.innerHTML='';
+  if(!keys.length){ box.innerHTML='<div class="empty">Aucune clé — ajoute-en une ci-dessous.</div>'; return; }
+  keys.forEach((k,i)=>{
+    const d=document.createElement('div'); d.className='kitem';
+    d.innerHTML = `<span class="dot ${i===cur?'on':''}"></span>
+      <span class="grow"><b>${esc(k.label||PROVIDERS[k.provider]?.name||k.provider)}</b>
+      <small> ${esc(k.model||'')} · ${esc((k.baseUrl||'').replace(/^https?:\/\//,''))}</small></span>
+      <button class="btn" data-use="${i}">Utiliser</button><button class="btn danger" data-del="${i}">✕</button>`;
+    box.appendChild(d);
+  });
+  box.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{ const a=LS.get('keys',[]); a.splice(+b.dataset.del,1); LS.set('keys',a); renderKeys(); });
+  box.querySelectorAll('[data-use]').forEach(b=>b.onclick=()=>{ LS.set('keyCursor',+b.dataset.use); renderKeys(); updateMeta(); toast('Clé active mise à jour.'); });
+}
+$('kprov').innerHTML = Object.entries(PROVIDERS).map(([k,p])=>`<option value="${k}">${p.name}</option>`).join('');
+$('kprov').onchange = ()=>{ const p=PROVIDERS[$('kprov').value]; $('kurl').value=p.url; $('kmodel').value=p.model; };
+$('kprov').onchange();
+$('kadd').onclick = ()=>{
+  const key=$('kkey').value.trim(); if(!key){ toast('Colle une clé API.'); return; }
+  const keys=LS.get('keys',[]);
+  keys.push({ id:'k'+Date.now(), provider:$('kprov').value, baseUrl:$('kurl').value.trim(), model:$('kmodel').value.trim(), key, label:$('klabel').value.trim() });
+  LS.set('keys',keys); $('kkey').value=''; $('klabel').value=''; renderKeys(); updateMeta(); toast('Clé ajoutée.');
+};
+$('ktest').onclick = async ()=>{
+  const keys=LS.get('keys',[]);
+  if(!keys.length){ toast('Aucune clé à tester.'); return; }
+  toast('Test en cours…');
+  try{
+    const r = await chatFetch(keys[0], [{role:'user',content:'ping'}], false);
+    toast(r.ok ? '✅ La 1ʳᵉ clé répond.' : '❌ Erreur '+r.status+' : '+(r.text||'').slice(0,120), 5000);
+  }catch(e){ toast('❌ '+e.message, 5000); }
+};
+
+/* ---------- chat ---------- */
+let history = LS.get('chat',[]);
+let busy = false;
+const msgBox=$('messages'), inputEl=$('input'), typingEl=$('typing');
+
+function md(s){
+  let out='';
+  String(s).split(/```/).forEach((p,i)=>{
+    if(i%2){ out+='<pre><code>'+esc(p.replace(/^\w*\n/,''))+'</code></pre>'; }
+    else{
+      let t=esc(p).replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
+      if(t.trim()) out+='<p>'+t.replace(/\n/g,'<br>')+'</p>';
+    }
+  });
+  return out;
+}
+function addMsg(role, html){
+  const d=document.createElement('div'); d.className='msg '+role; d.innerHTML=html;
+  msgBox.appendChild(d); msgBox.scrollTop=msgBox.scrollHeight; return d;
+}
+function renderHistory(){
+  msgBox.innerHTML='';
+  if(!history.length) msgBox.innerHTML='<div class="empty">— nouvelle transmission —</div>';
+  history.forEach(m=>addMsg(m.role, md(m.content)));
+}
+function updateMeta(){
+  const keys=LS.get('keys',[]), k=keys[LS.get('keyCursor',0)]||keys[0];
+  $('chatmeta').textContent = k ? '◈ '+(k.label||PROVIDERS[k.provider]?.name||k.provider)+' · '+(k.model||'?') : '◈ aucune clé — Réglages';
+}
+inputEl.addEventListener('keydown', e=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); send(); } });
+inputEl.addEventListener('input', ()=>{ inputEl.style.height='auto'; inputEl.style.height=Math.min(inputEl.scrollHeight,140)+'px'; });
+$('send').onclick = send;
+$('clear').onclick = ()=>{ history=[]; LS.set('chat',history); renderHistory(); };
+
+function chatFetch(k, msgs, stream){
+  const base=(k.baseUrl||PROVIDERS[k.provider]?.url||'').trim().replace(/\/+$/,'').replace(/\/chat\/completions$/,'');
+  return fetch(base+'/chat/completions',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+k.key},
+    body: JSON.stringify({ model:k.model||PROVIDERS[k.provider]?.model, messages:msgs, stream:!!stream, temperature:+$('temp').value||0.7 })
+  });
+}
+async function send(){
+  const text=inputEl.value.trim();
+  if(!text || busy) return;
+  const keys=LS.get('keys',[]);
+  if(!keys.length){ toast('Ajoute d’abord une clé API dans Réglages.'); showTab('set'); return; }
+  busy=true; inputEl.value=''; inputEl.style.height='auto';
+  history.push({role:'user',content:text}); LS.set('chat',history);
+  addMsg('user', md(text));
+  typingEl.style.display='block';
+  const holder=addMsg('assistant','');
+  const order=[...keys.slice(LS.get('keyCursor',0)), ...keys.slice(0,LS.get('keyCursor',0))];
+  let lastErr=null;
+  for(const k of order){
+    try{
+      const full=await streamChat(k, holder);
+      history.push({role:'assistant',content:full}); LS.set('chat',history);
+      LS.set('keyCursor', (keys.indexOf(k)+1)%keys.length);
+      lastErr=null; break;
+    }catch(e){ lastErr=e; }
+  }
+  typingEl.style.display='none';
+  if(lastErr) holder.innerHTML='<span class="status err">❌ Toutes les clés ont échoué — dernier : '+esc(lastErr.message.slice(0,200))+'</span>';
+  busy=false; updateMeta();
+}
+async function streamChat(k, holder){
+  const res=await chatFetch(k, [{role:'system',content:$('system').value||'Tu es VOANH, un assistant utile.'}, ...history], true);
+  if(!res.ok){ const t=await res.text().catch(()=> ''); throw new Error(res.status+' '+t.slice(0,150)); }
+  const reader=res.body.getReader(), dec=new TextDecoder();
+  let buf='', full='';
+  while(true){
+    const {done,value}=await reader.read(); if(done) break;
+    buf+=dec.decode(value,{stream:true});
+    const lines=buf.split('\n'); buf=lines.pop();
+    for(const line of lines){
+      const s=line.trim(); if(!s.startsWith('data:')) continue;
+      const d=s.slice(5).trim(); if(d==='[DONE]') return full;
+      try{ const j=JSON.parse(d); const delta=j.choices?.[0]?.delta?.content;
+        if(delta){ full+=delta; holder.innerHTML=md(full); msgBox.scrollTop=msgBox.scrollHeight; }
+      }catch(e){}
+    }
+  }
+  return full;
+}
+
+/* ---------- GitHub ---------- */
+const GH='https://api.github.com';
+async function gh(path, opts={}){
+  const pat=LS.get('pat','');
+  const res=await fetch(GH+path, {
+    ...opts,
+    headers:{ 'Accept':'application/vnd.github+json',
+      ...(pat?{'Authorization':'Bearer '+pat}:{}),
+      ...(opts.body?{'Content-Type':'application/json'}:{}), ...opts.headers }
+  });
+  if(!res.ok){ const t=await res.text().catch(()=> ''); throw Object.assign(new Error('GitHub '+res.status+' : '+t.slice(0,180)), {status:res.status}); }
+  return res.json();
+}
+function regRepo(){ return $('registry').value.trim() || 'LaurentVoanhcool/voanh2027-registry'; }
+
+function renderUser(){
+  const u=LS.get('user',null), c=$('userchip'), n=$('netid');
+  if(u){
+    c.innerHTML=`<img src="${esc(u.avatar)}" alt=""><span>${esc(u.login)}</span>`;
+    n.className='status ok'; n.innerHTML=`Connecté : <b>${esc(u.login)}</b>`;
+  } else {
+    c.innerHTML='<span style="color:var(--warn)">hors ligne</span>';
+    n.className='status warn'; n.textContent='Non connecté — colle un PAT dans Réglages.';
+  }
+}
+$('patok').onclick = async ()=>{
+  const pat=$('pat').value.trim(); if(!pat){ toast('Colle un PAT.'); return; }
+  LS.set('pat',pat);
+  $('patstatus').className='status'; $('patstatus').textContent='Vérification…';
+  try{
+    const u=await gh('/user');
+    LS.set('user',{login:u.login, name:u.name||u.login, avatar:u.avatar_url});
+    $('patstatus').className='status ok'; $('patstatus').textContent='✅ Connecté : '+u.login;
+    $('pat').value=''; renderUser(); toast('GitHub connecté.');
+  }catch(e){
+    LS.del('pat'); LS.del('user');
+    $('patstatus').className='status err'; $('patstatus').textContent='❌ '+e.message;
+    renderUser();
+  }
+};
+$('patoff').onclick = ()=>{ LS.del('pat'); LS.del('user'); $('patstatus').textContent=''; renderUser(); toast('Déconnecté.'); };
+
+/* profile + anti-fuite de clés */
+const SECRET_PATS = [
+  /sk-[A-Za-z0-9_-]{12,}/, /gsk_[A-Za-z0-9]{16,}/, /hf_[A-Za-z0-9]{20,}/,
+  /ghp_[A-Za-z0-9]{20,}/, /github_pat_[A-Za-z0-9_]{20,}/, /AIza[0-9A-Za-z_-]{30,}/,
+  /xox[bap]-[A-Za-z0-9-]{10,}/, /(?:api[_-]?key|token|secret)["\s:=]+[A-Za-z0-9_\-\.]{16,}/i
+];
+function scanSecrets(obj, path, out){
+  if(typeof obj==='string'){
+    for(const re of SECRET_PATS) if(re.test(obj)){ out.push(path); return; }
+  } else if(Array.isArray(obj)) obj.forEach((v,i)=>scanSecrets(v, path+'['+i+']', out));
+  else if(obj && typeof obj==='object') Object.entries(obj).forEach(([k,v])=>scanSecrets(v, path+'.'+k, out));
+}
+function buildProfile(){
+  const u=LS.get('user',{login:'anonyme'});
+  const keys=LS.get('keys',[]), k=keys[LS.get('keyCursor',0)]||keys[0];
+  return {
+    app:'voanh-chat', v:1,
+    login:u.login, name:u.name||u.login, avatar:u.avatar||'',
+    updated:new Date().toISOString(),
+    config:{ provider:k?.provider||null, baseUrl:k?.baseUrl||null, model:k?.model||null,
+             temperature:+$('temp').value||0.7, system:$('system').value||'' },
+    prompts: LS.get('prompts',[]).map(p=>({title:p.title, text:p.text}))
+  };
+}
+$('publish').onclick = async ()=>{
+  if(!LS.get('pat','')){ toast('Connecte ton PAT d’abord (Réglages).'); showTab('set'); return; }
+  const prof=buildProfile(), bad=[]; scanSecrets(prof,'profile',bad);
+  const st=$('regstatus');
+  if(bad.length){ st.className='status err'; st.textContent='❌ Publication bloquée : secret détecté dans '+bad.join(', '); return; }
+  const repo=regRepo(), path='users/'+prof.login+'.json';
+  st.className='status'; st.textContent='Publication…';
+  try{
+    let sha=null;
+    try{ sha=(await gh(`/repos/${repo}/contents/${path}`)).sha; }catch(e){ if(e.status!==404) throw e; }
+    await gh(`/repos/${repo}/contents/${path}`, {method:'PUT', body:JSON.stringify({
+      message:'profil '+prof.login, content:b64enc(JSON.stringify(prof,null,2)), ...(sha?{sha}:{}) })});
+    st.className='status ok'; st.textContent='✅ Profil publié dans '+repo;
+    toast('Profil publié 🌍');
+  }catch(e){ st.className='status err'; st.textContent='❌ '+e.message; }
+};
+$('mkreg').onclick = async ()=>{
+  if(!LS.get('pat','')){ toast('Connecte ton PAT d’abord.'); showTab('set'); return; }
+  const name=regRepo().split('/')[1], st=$('regstatus');
+  st.className='status'; st.textContent='Création du registre…';
+  try{
+    await gh('/user/repos',{method:'POST',body:JSON.stringify({name, description:'Registre mondial VOANH Chat — profils partagés (sans clés API)', private:false, has_issues:true, auto_init:true})});
+    st.className='status ok'; st.textContent='✅ Registre créé : '+regRepo();
+  }catch(e){ st.className='status err'; st.textContent='❌ '+e.message; }
+};
+$('refresh').onclick = loadGallery;
+async function loadGallery(){
+  const g=$('gallery'), repo=regRepo();
+  g.innerHTML='<div class="empty">Chargement du réseau…</div>';
+  try{
+    const list=await gh(`/repos/${repo}/contents/users`);
+    const files=list.filter(f=>f.name.endsWith('.json'));
+    if(!files.length){ g.innerHTML='<div class="empty">Registre vide — publie le premier profil !</div>'; return; }
+    const profs=(await Promise.allSettled(files.map(f=>fetch(f.download_url).then(r=>r.json()))))
+      .filter(p=>p.status==='fulfilled').map(p=>p.value);
+    g.innerHTML='';
+    profs.forEach(p=>{
+      const c=document.createElement('div'); c.className='pcard';
+      c.innerHTML=`<div class="head">${p.avatar?`<img src="${esc(p.avatar)}" alt="">`:''}
+        <div><div class="login">${esc(p.login||'?')}</div>
+        <div class="meta">${esc(p.config?.model||'config libre')} · ${esc((p.updated||'').slice(0,10))}</div></div></div>
+        <div class="plist">${(p.prompts||[]).length} prompt(s) partagé(s)</div>
+        <div class="row">
+          <button class="btn primary" data-imp="${esc(p.login)}">Importer la config</button>
+          <a class="btn warn" target="_blank" rel="noopener" href="https://github.com/${esc(repo)}/issues/new?title=${encodeURIComponent('Signalement profil '+(p.login||''))}">Signaler</a>
+        </div>`;
+      c.querySelector('[data-imp]').onclick=()=>{
+        if(p.config?.system!==undefined && p.config.system && !$('system').value.trim()) $('system').value=p.config.system;
+        if(p.config?.model){
+          $('kprov').value = PROVIDERS[p.config.provider] ? p.config.provider : 'custom';
+          $('kurl').value = p.config.baseUrl || PROVIDERS[p.config.provider]?.url || '';
+          $('kmodel').value = p.config.model || '';
+        }
+        if(Array.isArray(p.prompts) && p.prompts.length){
+          const mine=LS.get('prompts',[]); const titles=new Set(mine.map(x=>x.title));
+          p.prompts.forEach(x=>{ if(!titles.has(x.title)) mine.push({id:'p'+Date.now()+Math.random().toString(36).slice(2,6), title:x.title, text:x.text}); });
+          LS.set('prompts',mine); renderPrompts();
+        }
+        toast('Config de '+p.login+' importée (sans clé) — vérifie dans Réglages.'); showTab('set');
+      };
+      g.appendChild(c);
+    });
+  }catch(e){ g.innerHTML='<div class="empty">Registre inaccessible : '+esc(e.message)+'</div>'; }
+}
+
+/* prompts partagés */
+function renderPrompts(){
+  const ps=LS.get('prompts',[]), box=$('prompts'); box.innerHTML='';
+  if(!ps.length){ box.innerHTML='<div class="empty">Aucun prompt sauvegardé.</div>'; return; }
+  ps.forEach(p=>{
+    const d=document.createElement('div'); d.className='kitem';
+    d.innerHTML=`<span class="grow"><b>${esc(p.title)}</b><br><small>${esc(p.text.slice(0,80))}…</small></span>
+      <button class="btn" data-use>Utiliser</button><button class="btn danger" data-del>✕</button>`;
+    d.querySelector('[data-use]').onclick=()=>{ $('system').value=p.text; toast('Prompt chargé.'); showTab('set'); };
+    d.querySelector('[data-del]').onclick=()=>{ const a=LS.get('prompts',[]).filter(x=>x.id!==p.id); LS.set('prompts',a); renderPrompts(); };
+    box.appendChild(d);
+  });
+}
+$('psave').onclick = ()=>{
+  const t=$('ptitle').value.trim()||('Prompt '+new Date().toLocaleDateString('fr-FR')), s=$('system').value.trim();
+  if(!s){ toast('Le prompt système est vide.'); return; }
+  const a=LS.get('prompts',[]); a.push({id:'p'+Date.now(), title:t, text:s}); LS.set('prompts',a);
+  $('ptitle').value=''; renderPrompts(); toast('Prompt sauvegardé.');
+};
+
+/* export / import */
+$('export').onclick = ()=>download('voanh-config.json', exportObj($('exportkeys').checked));
+$('importbtn').onclick = ()=>$('importfile').click();
+$('importfile').onchange = e=>{
+  const f=e.target.files[0]; if(!f) return;
+  const r=new FileReader();
+  r.onload=()=>{
+    try{
+      const o=JSON.parse(r.result);
+      if(Array.isArray(o.keys)) LS.set('keys',o.keys);
+      if(o.system) $('system').value=o.system;
+      if(o.temperature!==undefined) $('temp').value=o.temperature;
+      if(Array.isArray(o.prompts)) LS.set('prompts',o.prompts);
+      renderKeys(); renderPrompts(); updateMeta(); toast('Import réussi.');
+    }catch(err){ toast('❌ Fichier invalide.'); }
+  };
+  r.readAsText(f); e.target.value='';
+};
+function exportObj(withKeys){
+  const o={ app:'voanh-chat', exported:new Date().toISOString(), system:$('system').value, temperature:+$('temp').value||0.7, prompts:LS.get('prompts',[]) };
+  if(withKeys) o.keys=LS.get('keys',[]);
+  else{ const bad=[]; scanSecrets({system:o.system,prompts:o.prompts},'x',bad); o.warning = bad.length ? 'des secrets ont été détectés dans les prompts' : 'clés non incluses'; }
+  return o;
+}
+function download(name, obj){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(obj,null,2)],{type:'application/json'}));
+  a.download=name; a.click(); URL.revokeObjectURL(a.href);
+}
+
+/* auto-hébergement GitHub Pages */
+function selfSource(){
+  ['messages','gallery','keys','prompts','log'].forEach(id=>{ const el=$(id); if(el) el.innerHTML=''; });
+  typingEl.style.display='none';
+  return '<!DOCTYPE html>\n'+document.documentElement.outerHTML;
+}
+$('hostbtn').onclick = async ()=>{
+  if(!LS.get('pat','')){ toast('Connecte ton PAT d’abord.'); return; }
+  const u=LS.get('user',null); if(!u){ toast('PAT non vérifié.'); return; }
+  const name=($('reponame').value.trim()||'voanh-chat'), full=u.login+'/'+name;
+  logln('— hébergement de '+full+' —');
+  try{
+    try{ await gh('/repos/'+full); logln('repo existant ✓'); }
+    catch(e){
+      if(e.status!==404) throw e;
+      await gh('/user/repos',{method:'POST',body:JSON.stringify({name, description:'VOANH Chat — 1 fichier', private:false, auto_init:false})});
+      logln('repo créé ✓');
+    }
+    const src=selfSource();
+    let sha=null; try{ sha=(await gh(`/repos/${full}/contents/index.html`)).sha; }catch(e){}
+    await gh(`/repos/${full}/contents/index.html`,{method:'PUT',body:JSON.stringify({message:'VOANH Chat', content:b64enc(src), ...(sha?{sha}:{})})});
+    logln('fichier publié ✓');
+    try{ await gh(`/repos/${full}/pages`,{method:'POST',body:JSON.stringify({source:{branch:'main',path:'/'}})}); logln('Pages activé ✓'); }
+    catch(e){ logln('Pages : '+e.message.slice(0,120)+' — active-le manuellement dans Settings > Pages'); }
+    const url='https://'+u.login+'.github.io/'+name+'/';
+    logln('➜ '+url+' (disponible dans ~1 min)');
+    toast('Hébergé : '+url, 6000);
+  }catch(e){ logln('❌ '+e.message); }
+};
+
+/* ---------- init ---------- */
+$('registry').value = LS.get('registry','LaurentVoanhcool/voanh2027-registry');
+$('registry').onchange = ()=>LS.set('registry', $('registry').value.trim());
+$('system').value = LS.get('system','');
+$('system').oninput = ()=>LS.set('system', $('system').value);
+$('temp').value = LS.get('temp',0.7);
+$('temp').oninput = ()=>LS.set('temp', +$('temp').value||0.7);
+renderKeys(); renderPrompts(); renderHistory(); renderUser(); updateMeta();
+</script>
+</body>
+</html>
