@@ -4,11 +4,14 @@
 <h1>Clés API Agnes AI</h1>
 <p class="hint">Chaque clé = un ouvrier. RPM individuel respecté strictement
 (fenêtre glissante 60 s), 1 requête simultanée par clé, circuit breaker sur échecs répétés.</p>
-<form method="post" action="/keys/add" class="key-form">
-  <input type="text" name="label" placeholder="Étiquette (ex. clé 1)">
-  <input type="text" name="api_key" required placeholder="Clé API (sk-…)">
-  <input type="number" name="rpm_limit" value="10" min="1" max="60" title="RPM max de cette clé">
-  <button type="submit">Ajouter</button>
+<form method="post" action="/keys/add" class="key-form key-form-multi">
+  <div class="key-fields">
+    <input type="text" name="label" placeholder="Étiquette commune (ex. Agnes lot 1)">
+    <input type="number" name="rpm_limit" value="10" min="1" max="60" title="RPM max de ces clés">
+    <button type="submit">Ajouter toutes les clés</button>
+  </div>
+  <textarea name="api_key" rows="6" required
+            placeholder="Colle ici tes clés API — une par ligne :&#10;sk-xxxxx&#10;sk-yyyyy&#10;sk-zzzzz"></textarea>
 </form>
 <table class="keys-table">
   <tr><th>#</th><th>Étiquette</th><th>Clé</th><th>RPM</th><th>OK</th><th>Échecs</th><th>État</th><th></th></tr>

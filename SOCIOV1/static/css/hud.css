@@ -34,7 +34,15 @@ h3 { margin: 0 0 .6rem; font-size: .85rem; text-transform: uppercase;
 h3 small { color: var(--dim); text-transform: none; letter-spacing: 0; font-weight: 400; }
 .hint, .empty { color: var(--dim); }
 .hero p { color: var(--dim); max-width: 70ch; }
-.new-campaign, .key-form, .search-form { display: flex; gap: .6rem; margin: 1rem 0 1.6rem; flex-wrap: wrap; }
+.new-campaign, .search-form { display: flex; gap: .6rem; margin: 1rem 0 1.6rem; flex-wrap: wrap; }
+.key-form { display: flex; flex-direction: column; gap: .6rem; margin: 1rem 0 1.6rem; }
+.key-form .key-fields { display: flex; gap: .6rem; flex-wrap: wrap; }
+.key-form textarea {
+  width: 100%; min-height: 130px; resize: vertical; font-family: ui-monospace, monospace;
+  background: var(--panel2); border: 1px solid var(--line); color: var(--txt);
+  padding: .55rem .8rem; border-radius: 3px; font-size: .9rem;
+}
+.key-form textarea:focus { outline: none; border-color: var(--cyan); box-shadow: 0 0 10px var(--cyan-glow); }
 input, button {
   background: var(--panel2); border: 1px solid var(--line); color: var(--txt);
   padding: .55rem .8rem; border-radius: 3px; font: inherit;
