@@ -92,9 +92,32 @@ def admin_page(request: Request):
 #  Auth + onboarding
 # =====================================================================
 
+def _insert_user_keys(user_id: int, keys_text: str | None) -> int:
+    """Insère les clés collées (une par ligne) pour un utilisateur. Autant qu'il veut."""
+    if not keys_text:
+        return 0
+    added = 0
+    conn = db()
+    for line in keys_text.replace("\r", "").split("\n"):
+        key = line.strip()
+        if len(key) < 20:
+            continue
+        try:
+            conn.execute(
+                "INSERT OR IGNORE INTO api_keys(user_id, label, api_key) VALUES (?, ?, ?)",
+                (user_id, f"Clé {added + 1}", key),
+            )
+            added += 1
+        except Exception:  # noqa: BLE001
+            continue
+    if added:
+        conn.commit()
+    return added
+
+
 @app.post("/api/register")
 def register(username: str = Form(...), password: str = Form(...),
-             email: str = Form("")):
+             email: str = Form(""), keys_text: str = Form("")):
     conn = db()
     if len(username) < 2 or len(password) < 4:
         raise HTTPException(400, "Pseudo (2+) et mot de passe (4+) requis")
@@ -106,6 +129,7 @@ def register(username: str = Form(...), password: str = Form(...),
         (username, email or None, security.hash_password(password), role),
     )
     conn.commit()
+    _insert_user_keys(cur.lastrowid, keys_text)
     token = security.create_session(cur.lastrowid)
     resp = JSONResponse({"ok": True, "username": username})
     resp.set_cookie(security.SESSION_COOKIE, token, httponly=True, samesite="lax")
@@ -144,7 +168,11 @@ async def onboarding(request: Request):
     activity = form.get("activity", "")
     wants = form.get("wants", "")
 
-    n_keys = conn.execute("SELECT COUNT(*) FROM api_keys WHERE active = 1").fetchone()[0]
+    _insert_user_keys(user["id"], form.get("keys"))
+    n_keys = conn.execute(
+        "SELECT COUNT(*) FROM api_keys WHERE active = 1 AND (user_id = ? OR user_id IS NULL)",
+        (user["id"],),
+    ).fetchone()[0]
     if n_keys == 0:
         raise HTTPException(
             400,
@@ -162,7 +190,7 @@ async def onboarding(request: Request):
              ' "widgets": ["..."], "greeting": "message daccueil court"}'
              " — 2 à 4 agents adaptés à son activité."},
             {"role": "user", "content": f"Qui : {identity}\nActivité : {activity}\nObjectifs : {wants}"},
-        ], max_tokens=700)
+        ], max_tokens=700, user_id=user["id"])
         s, e = plan_raw.find("{"), plan_raw.rfind("}")
         plan = json.loads(plan_raw[s:e + 1])
     except Exception as exc:  # noqa: BLE001
@@ -254,7 +282,7 @@ async def chat(request: Request):
     if pattern in ("single",) and not preset_slug:
         history = build_context(drawer_id, user["id"])
         history.append({"role": "user", "content": message})
-        reply = await dispatcher.chat(history)
+        reply = await dispatcher.chat(history, user_id=user["id"])
         result = {"pattern": "single", "steps": [], "final": reply}
     else:
         result = await agents.run_pattern(user["id"], drawer_id, message, pattern,
@@ -314,7 +342,7 @@ async def generate_image(request: Request):
         row = conn.execute("SELECT prompt FROM image_styles WHERE slug = ?", (style,)).fetchone()
         style_prompt = row["prompt"] if row else None
     final_prompt = bulk.build_prompt(prompt, style_prompt)
-    data, model = await dispatcher.image(final_prompt, size)
+    data, model = await dispatcher.image(final_prompt, size, user_id=user["id"])
     path = bulk.save_image_bytes(data)
     conn.execute(
         "INSERT INTO images(job_id, user_id, prompt, style_slug, model, file_path)"
@@ -387,7 +415,7 @@ async def regenerate(image_id: int, request: Request):
                             (row["style_slug"],)).fetchone()
         style_prompt = srow["prompt"] if srow else None
     data, model = await dispatcher.image(bulk.build_prompt(prompt, style_prompt),
-                                         "1024x1024")
+                                         "1024x1024", user_id=user["id"])
     path = bulk.save_image_bytes(data)
     conn.execute(
         "INSERT INTO images(job_id, user_id, prompt, style_slug, model, file_path)"
@@ -459,7 +487,7 @@ async def ai_fill(block_id: int, request: Request):
         {"role": "system", "content": "Tu remplis les variables d'un template validé."
          " Réponds UNIQUEMENT en JSON : {\"var\": \"valeur\", ...}"},
         {"role": "user", "content": f"Variables : {variables}\nBrief : {brief}"},
-    ], max_tokens=800)
+    ], max_tokens=800, user_id=user["id"])
     try:
         s, e = raw.find("{"), raw.rfind("}")
         values = json.loads(raw[s:e + 1])
@@ -479,20 +507,52 @@ def list_keys(request: Request):
     return key_stats_snapshot()
 
 
+# ----- Mes clés API (chaque utilisateur, sans limite de quantité) -----
+
+@app.get("/api/my/keys")
+def my_keys(request: Request):
+    user = security.require_user(request)
+    return key_stats_snapshot(user_id=user["id"])
+
+
+@app.post("/api/my/keys")
+async def add_my_keys(request: Request):
+    """Champ texte multi-lignes : une clé par ligne, autant que voulu."""
+    user = security.require_user(request)
+    form = await request.json()
+    added = _insert_user_keys(user["id"], form.get("keys"))
+    if added == 0:
+        raise HTTPException(400, "Aucune clé valide trouvée (une par ligne, 20+ caractères)")
+    return {"ok": True, "added": added}
+
+
+@app.delete("/api/my/keys/{key_id}")
+async def delete_my_key(key_id: int, request: Request):
+    user = security.require_user(request)
+    conn = db()
+    row = conn.execute("SELECT user_id FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+    if not row or row["user_id"] != user["id"]:
+        raise HTTPException(404, "Clé introuvable")
+    conn.execute("DELETE FROM key_stats WHERE key_id = ?", (key_id,))
+    conn.execute("DELETE FROM api_keys WHERE id = ?", (key_id,))
+    conn.commit()
+    asyncio.ensure_future(dispatcher.refresh_keys())
+    return {"ok": True}
+
+
 @app.post("/api/keys")
 async def add_key(request: Request):
-    user = security.require_admin(request)
+    """Clés SHARED ajoutées par l'Admin (user_id NULL) : disponibles pour tous."""
+    security.require_admin(request)
     form = await request.json()
     conn = db()
     count = conn.execute("SELECT COUNT(*) FROM api_keys").fetchone()[0]
-    if count >= config.MAX_KEYS:
-        raise HTTPException(400, f"Maximum {config.MAX_KEYS} clés")
     key = (form.get("api_key") or "").strip()
-    if not key.startswith("sk-") and len(key) < 20:
+    if len(key) < 20:
         raise HTTPException(400, "Clé invalide")
     try:
-        conn.execute("INSERT INTO api_keys(user_id, label, api_key) VALUES (?, ?, ?)",
-                     (user["id"], form.get("label", f"Clé {count + 1}"), key))
+        conn.execute("INSERT INTO api_keys(user_id, label, api_key) VALUES (NULL, ?, ?)",
+                     (form.get("label", f"Clé partagée {count + 1}"), key))
         conn.commit()
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "Clé déjà enregistrée")
@@ -521,7 +581,7 @@ async def delete_key(key_id: int, request: Request):
 
 @app.get("/api/stats")
 def stats(request: Request):
-    security.require_user(request)
+    user = security.require_user(request)
     conn = db()
     totals = dict(conn.execute(
         "SELECT COUNT(*) AS req, SUM(ok) AS ok, AVG(latency_ms) AS latency,"
@@ -536,7 +596,7 @@ def stats(request: Request):
     ).fetchall()
     return {"totals": totals, "daily": [dict(r) for r in daily],
             "images": images_count, "by_model": [dict(r) for r in by_model],
-            "keys": key_stats_snapshot()}
+            "keys": key_stats_snapshot(user_id=user["id"])}
 
 
 @app.get("/api/presets")

@@ -77,7 +77,9 @@ async def maybe_summarize(drawer_id: int) -> None:
         {"role": "user", "content": f"Résumé précédent :\n{old['summary'] if old else ''}\n\n"
          f"Messages récents :\n{transcript}"},
     ]
-    summary = await dispatcher.chat(prompt, max_tokens=500)
+    drawer_user = conn.execute("SELECT user_id FROM drawers WHERE id = ?", (drawer_id,)).fetchone()
+    summary = await dispatcher.chat(prompt, max_tokens=500,
+                                    user_id=drawer_user["user_id"] if drawer_user else None)
     conn.execute("UPDATE drawers SET summary = ? WHERE id = ?", (summary, drawer_id))
     conn.commit()
 
@@ -97,7 +99,7 @@ async def extract_lessons(drawer_id: int, user_id: int) -> list[str]:
          ' ["Préférer les réponses en listes", "Ton sobre"]'},
         {"role": "user", "content": transcript},
     ]
-    raw = await dispatcher.chat(prompt, max_tokens=400)
+    raw = await dispatcher.chat(prompt, max_tokens=400, user_id=user_id)
     try:
         start, end = raw.find("["), raw.rfind("]")
         lessons = json.loads(raw[start:end + 1]) if start >= 0 else []

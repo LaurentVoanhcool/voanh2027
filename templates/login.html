@@ -20,6 +20,8 @@
       <label>Pseudo<input name="username" required minlength="2" autocomplete="username"></label>
       <label>Email <span class="muted">(optionnel)</span><input name="email" type="email" autocomplete="email"></label>
       <label>Mot de passe<input name="password" type="password" required minlength="4" autocomplete="new-password"></label>
+      <label>Vos clés API Agnes <span class="muted">(une par ligne, autant que vous voulez)</span>
+        <textarea name="keys_text" rows="4" placeholder="sk-xxxxxxx...&#10;sk-yyyyyyy...&#10;sk-zzzzzzz..."></textarea></label>
       <button class="btn primary wide" type="submit"><i class="ti ti-user-plus"></i> Créer mon accès</button>
       <p class="err" id="register-err"></p>
     </form>

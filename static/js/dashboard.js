@@ -1,5 +1,5 @@
 /* VOANH 2027 — dashboard expert */
-async function api(url){ const r=await fetch(url); const j=await r.json(); if(!r.ok) throw new Error(j.detail); return j; }
+async function api(url,opts={}){const r=await fetch(url,{headers:{'Content-Type':'application/json'},...opts});const j=await r.json().catch(()=>({detail:'Erreur réseau'}));if(!r.ok)throw new Error(j.detail||'Erreur');return j;}
 
 async function refresh(){
   const s=await api('/api/stats');
@@ -38,3 +38,29 @@ async function refresh(){
   }catch(e){}
 }
 refresh(); setInterval(refresh,15000);
+
+async function refreshMyKeys(){
+  try{
+    const keys=await api('/api/my/keys');
+    const mine=keys.filter(k=>k.user_id);
+    const tb=document.querySelector('#mykeys-table tbody');
+    tb.innerHTML=mine.map(k=>`<tr>
+      <td>${k.id}</td><td>${k.label||''}</td>
+      <td><span class="tag ${k.active?'ok':'ko'}">${k.active?'OUI':'NON'}</span></td>
+      <td>${k.requests_total||0}</td><td>${k.requests_ok||0}</td><td>${k.requests_fail||0}</td>
+      <td>${k.images_total||0}</td>
+      <td><span class="tag ${k.quarantined?'warn':'ok'}">${k.quarantined?'QUARANTAINE':'PRÊTE'}</span></td>
+      <td><button class="btn sm danger" onclick="delMyKey(${k.id})"><i class="ti ti-trash"></i></button></td>
+    </tr>`).join('')||`<tr><td colspan="9" class="muted">Aucune clé personnelle — colle-en ci-dessus (les clés partagées par l'Admin sont aussi utilisées).</td></tr>`;
+  }catch(e){}
+}
+document.getElementById('mykeys-form').onsubmit=async e=>{
+  e.preventDefault();
+  const fd=new FormData(e.target);
+  try{
+    const j=await api('/api/my/keys',{method:'POST',body:JSON.stringify({keys:fd.get('keys')})});
+    toast(`✅ ${j.added} clé(s) ajoutée(s)`); e.target.reset(); refreshMyKeys();
+  }catch(err){ toast('Erreur : '+err.message,'error'); }
+};
+async function delMyKey(id){ if(!confirm('Supprimer cette clé ?')) return; await api(`/api/my/keys/${id}`,{method:'DELETE'}); refreshMyKeys(); }
+refreshMyKeys();
