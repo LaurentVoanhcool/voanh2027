@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 
 import uvicorn
@@ -9,11 +8,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import agents, config, engine
+from . import agents, config, engine, revue
 from .db import db, log_event
 from .dispatcher import dispatcher
 
-app = FastAPI(title="SOCIOV1")
+app = FastAPI(title="SOCIOV1 V2")
 templates = Jinja2Templates(directory=str(config.BASE_DIR / "templates"))
 app.mount("/static", StaticFiles(directory=str(config.BASE_DIR / "static")), name="static")
 
@@ -22,31 +21,85 @@ app.mount("/static", StaticFiles(directory=str(config.BASE_DIR / "static")), nam
 async def home(request: Request):
     camps = db().execute(
         "SELECT c.*, (SELECT COUNT(*) FROM texts t WHERE t.campaign_id = c.id"
-        " AND t.status IN ('validated','forced')) AS done FROM campaigns c"
+        " AND t.status IN ('validated','flagged_review')) AS done FROM campaigns c"
         " ORDER BY c.id DESC LIMIT 50").fetchall()
+    domains = config.DOMAINS
     return templates.TemplateResponse(request, "index.html",
-                                      {"campaigns": camps, "target": config.DEFAULT_TARGET})
+                                      {"campaigns": camps, "domains": domains,
+                                       "target": config.DEFAULT_TARGET})
 
 
 @app.post("/campaign/new")
-async def new_campaign(subject: str = Form(...), target: int = Form(config.DEFAULT_TARGET)):
+async def new_campaign(question: str = Form(...),
+                       target: int = Form(config.DEFAULT_TARGET),
+                       fact_check: str = Form("")):
     target = max(10, min(400, target or config.DEFAULT_TARGET))
+    options = {"fact_check": bool(fact_check)}
     conn = db()
-    cur = conn.execute("INSERT INTO campaigns(subject, target, words) VALUES (?, ?, ?)",
-                       (subject.strip(), target, config.DEFAULT_WORDS))
+    cur = conn.execute(
+        "INSERT INTO campaigns(question, target, words, options)"
+        " VALUES (?, ?, ?, ?)",
+        (question.strip(), target, config.DEFAULT_WORDS, json.dumps(options)))
     conn.commit()
     campaign_id = cur.lastrowid
     log_event(campaign_id, "DISPATCHEUR",
-                 f"Nouvelle campagne : « {subject.strip()} » — {target} textes")
+              f"Nouveau numéro : « {question.strip()} » — {target} textes, "
+              f"fact-check {'activé' if options['fact_check'] else 'désactivé'}")
     engine.start(campaign_id)
     return RedirectResponse(f"/campaign/{campaign_id}", status_code=303)
 
 
 @app.post("/campaign/{campaign_id}/cancel")
 async def cancel_campaign(campaign_id: int):
-    db().execute("UPDATE campaigns SET status = 'cancelled' WHERE id = ?", (campaign_id,))
+    db().execute("UPDATE campaigns SET status = 'cancelled' WHERE id = ?",
+                 (campaign_id,))
     db().commit()
     engine.cancel(campaign_id)
+    return RedirectResponse(f"/campaign/{campaign_id}", status_code=303)
+
+
+@app.post("/campaign/{campaign_id}/qcm")
+async def answer_qcm(campaign_id: int, request: Request):
+    form = await request.form()
+    rows = db().execute(
+        "SELECT phase, idx, options FROM qcm WHERE campaign_id = ? AND answer"
+        " IS NULL ORDER BY id", (campaign_id,)).fetchall()
+    if not rows:
+        return RedirectResponse(f"/campaign/{campaign_id}", status_code=303)
+    answers = []
+    for row in rows:
+        ans = form.get(f"answer_{row['idx']}", "")
+        db().execute("UPDATE qcm SET answer = ? WHERE campaign_id = ? AND phase = ?"
+                     " AND idx = ?", (str(ans)[:200], campaign_id, row["phase"], row["idx"]))
+        answers.append(str(ans))
+    db().commit()
+    phase = rows[0]["phase"]
+    log_event(campaign_id, "UTILISATEUR", f"QCM {phase} répondu : {answers}")
+
+    if phase == "qcm1":
+        engine._save_vars(campaign_id, {
+            "angle_dominant": answers[0] if len(answers) > 0 else "",
+            "public_cible": answers[1] if len(answers) > 1 else "",
+            "ton_revue": answers[2] if len(answers) > 2 else ""},
+            "UTILISATEUR")
+        engine._phase(campaign_id, "planification")
+    elif phase == "qcm2":
+        engine._save_vars(campaign_id, {
+            "consigne_sommaire": answers[0] if answers else "",
+            "angle_a_renforcer": answers[1] if len(answers) > 1 else ""},
+            "UTILISATEUR")
+        engine._phase(campaign_id, "production")
+    elif phase == "qcm3":
+        engine._save_vars(campaign_id, {
+            "titre_choice": answers[0] if answers else "",
+            "rubrique_ouverture": answers[1] if len(answers) > 1 else ""},
+            "UTILISATEUR")
+        engine._phase(campaign_id, "assemblage")
+
+    db().execute("UPDATE campaigns SET status = 'queued' WHERE id = ?",
+                 (campaign_id,))
+    db().commit()
+    engine.start(campaign_id)
     return RedirectResponse(f"/campaign/{campaign_id}", status_code=303)
 
 
@@ -64,52 +117,139 @@ async def campaign_state(campaign_id: int):
     camp = conn.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
     if not camp:
         return JSONResponse({"error": "not found"}, status_code=404)
-    counts = conn.execute(
-        "SELECT status, COUNT(*) AS c FROM texts WHERE campaign_id = ? GROUP BY status",
-        (campaign_id,)).fetchall()
-    by_status = {r["status"]: r["c"] for r in counts}
-    done = by_status.get("validated", 0) + by_status.get("forced", 0)
+    counts = dict(conn.execute(
+        "SELECT status, COUNT(*) AS c FROM texts WHERE campaign_id = ?"
+        " GROUP BY status", (campaign_id,)).fetchall())
+    done = counts.get("validated", 0) + counts.get("flagged_review", 0)
+    experts = conn.execute(
+        "SELECT name, domain, angle, justification FROM experts"
+        " WHERE campaign_id = ? ORDER BY id", (campaign_id,)).fetchall()
+    qcm_rows = conn.execute(
+        "SELECT phase, idx, question, options, answer FROM qcm"
+        " WHERE campaign_id = ? ORDER BY id", (campaign_id,)).fetchall()
+    pending_qcm = [dict(r) for r in qcm_rows if r["answer"] is None]
+    for r in pending_qcm:
+        r["options"] = json.loads(r["options"])
+    registre = {}
+    for r in conn.execute(
+            "SELECT family, value, count FROM registre WHERE campaign_id = ?"
+            " ORDER BY family, count DESC", (campaign_id,)).fetchall():
+        registre.setdefault(r["family"], []).append(
+            {"value": r["value"], "count": r["count"]})
     texts = conn.execute(
-        "SELECT id, n, title, worker, status, score, attempts, substr(content, -160) AS tail"
-        " FROM texts WHERE campaign_id = ? AND status IN ('validated','forced')"
+        "SELECT n, title, expert, status, score, similarity, flagged, summary"
+        " FROM texts WHERE campaign_id = ? AND status IN ('validated','flagged_review')"
         " ORDER BY n DESC LIMIT 12", (campaign_id,)).fetchall()
     events = conn.execute(
         "SELECT ts, agent, level, message FROM events WHERE campaign_id = ?"
         " ORDER BY id DESC LIMIT 60", (campaign_id,)).fetchall()
-    variables = conn.execute(
-        "SELECT name, value, updated_by FROM variables WHERE campaign_id = ? ORDER BY name",
-        (campaign_id,)).fetchall()
     workers = []
-    for i in range(10):
+    for e in experts:
         row = conn.execute(
-            "SELECT n, title FROM texts WHERE campaign_id = ? AND worker = ?"
+            "SELECT n, title FROM texts WHERE campaign_id = ? AND expert = ?"
             " AND status = 'writing' ORDER BY n LIMIT 1",
-            (campaign_id, agents.worker_name(i))).fetchone()
-        workers.append({"name": agents.worker_name(i), "current": dict(row) if row else None})
+            (campaign_id, e["name"])).fetchone()
+        workers.append({"name": e["name"], "current": dict(row) if row else None})
     try:
         rpms = await dispatcher.rpm_view()
     except Exception:  # noqa: BLE001
         rpms = []
+    audit = None
+    if camp["audit"]:
+        try:
+            audit = json.loads(camp["audit"])
+        except Exception:  # noqa: BLE001
+            pass
     return {
-        "campaign": {"id": camp["id"], "subject": camp["subject"], "target": camp["target"],
-                     "status": camp["status"], "phase": camp["phase"],
-                     "synthesis": camp["synthesis"]},
-        "counts": {"done": done, "writing": by_status.get("writing", 0),
-                   "pending": by_status.get("pending", 0), "total": camp["target"]},
-        "workers": workers, "texts": [dict(t) for t in texts],
-        "events": [dict(e) for e in events], "variables": [dict(v) for v in variables],
-        "rpm": rpms,
+        "campaign": {"id": camp["id"], "question": camp["question"],
+                     "target": camp["target"], "status": camp["status"],
+                     "phase": camp["phase"], "titre_revue": camp["titre_revue"]},
+        "counts": {"done": done, "writing": counts.get("writing", 0),
+                   "pending": counts.get("pending", 0),
+                   "flagged": counts.get("flagged_review", 0),
+                   "total": camp["target"]},
+        "experts": [dict(e) for e in experts], "workers": workers,
+        "qcm": pending_qcm, "registre": registre,
+        "texts": [dict(t) for t in texts], "events": [dict(e) for e in events],
+        "rpm": rpms, "audit": audit,
     }
 
 
 @app.get("/api/campaign/{campaign_id}/text/{n}")
 async def get_text(campaign_id: int, n: int):
     row = db().execute(
-        "SELECT n, title, worker, status, score, content FROM texts"
-        " WHERE campaign_id = ? AND n = ?", (campaign_id, n)).fetchone()
+        "SELECT n, title, expert, status, score, note, sources, similarity,"
+        " content FROM texts WHERE campaign_id = ? AND n = ?",
+        (campaign_id, n)).fetchone()
     if not row:
         return JSONResponse({"error": "not found"}, status_code=404)
     return dict(row)
+
+
+@app.get("/revue/{campaign_id}", response_class=HTMLResponse)
+async def revue_page(request: Request, campaign_id: int):
+    data = revue.view(campaign_id)
+    if not data:
+        return RedirectResponse("/", status_code=303)
+    return templates.TemplateResponse(request, "revue.html", data)
+
+
+@app.get("/export/{campaign_id}.md", response_class=PlainTextResponse)
+async def export_md(campaign_id: int):
+    camp = db().execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+    if not camp:
+        return PlainTextResponse("introuvable", status_code=404)
+    lines = [f"# {camp['titre_revue'] or 'SOCIOV1'} — {camp['question']}", "",
+             "Revue de chercheurs produite par le comité SOCIOV1.", ""]
+    if camp["edito"]:
+        try:
+            lines += ["## Édito", "", json.loads(camp["edito"]).get("edito", ""), ""]
+        except Exception:  # noqa: BLE001
+            pass
+    for stype, items in revue._sections(campaign_id).items():
+        lines += ["", f"## Rubrique : {stype}", ""]
+        for item in items:
+            text = db().execute(
+                "SELECT content FROM texts WHERE campaign_id = ? AND n = ?",
+                (campaign_id, item["n"])).fetchone()
+            lines += [f"### {item['n']}. {item['title']}",
+                      f"*{item['expert']} — {item['score']}/10*", "",
+                      (text["content"] if text else ""), ""]
+    return "\n".join(lines)
+
+
+@app.get("/export/{campaign_id}.html")
+async def export_html(campaign_id: int):
+    data = revue.view(campaign_id)
+    if not data:
+        return PlainTextResponse("introuvable", status_code=404)
+    camp, sections = data["camp"], data["sections"]
+    parts = [f"<h1>{camp['titre_revue'] or 'SOCIOV1'}</h1>",
+             f"<p class=chapo>{camp['question']}</p>"]
+    if data["edito"]:
+        parts.append(f"<section class=edito><h2>Édito</h2><p>{data['edito']}</p></section>")
+    for stype, items in sections.items():
+        intro = data["intros"].get(stype, "")
+        parts.append(f"<section><h2>{stype}</h2>")
+        if intro:
+            parts.append(f"<p class=chapo>{intro}</p>")
+        for item in items:
+            text = db().execute(
+                "SELECT content FROM texts WHERE campaign_id = ? AND n = ?",
+                (campaign_id, item["n"])).fetchone()
+            parts.append(f"<article><h3>{item['n']}. {item['title']}</h3>"
+                         f"<p class=meta>{item['expert']} — {item['score']}/10</p>"
+                         f"<p>{text['content'] if text else ''}</p></article>")
+        parts.append("</section>")
+    style = ("body{font-family:Georgia,serif;max-width:860px;margin:2rem auto;"
+             "line-height:1.65;color:#111}h1,h2,h3{color:#0a5c5c}.chapo{font-style:"
+             "italic;color:#444}.meta{color:#777;font-size:.85em}.edito{border-left:"
+             "3px solid #0a5c5c;padding-left:1rem}article{border-top:1px solid #ccc;"
+             "padding-top:.8rem;margin-top:1rem}")
+    html = (f"<!doctype html><html lang=fr><head><meta charset=utf-8>"
+            f"<title>{camp['titre_revue'] or 'SOCIOV1'}</title>"
+            f"<style>{style}</style></head><body>{''.join(parts)}</body></html>")
+    return HTMLResponse(html)
 
 
 @app.get("/keys", response_class=HTMLResponse)
@@ -142,68 +282,6 @@ async def keys_delete(key_id: int):
     db().execute("DELETE FROM key_stats WHERE key_id = ?", (key_id,))
     db().commit()
     return RedirectResponse("/keys", status_code=303)
-
-
-@app.get("/research/{campaign_id}", response_class=HTMLResponse)
-async def research_page(request: Request, campaign_id: int, q: str = ""):
-    camp = db().execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
-    if not camp:
-        return RedirectResponse("/", status_code=303)
-    if q:
-        rows = db().execute(
-            "SELECT id, n, title, worker, score, status FROM texts WHERE campaign_id = ?"
-            " AND content LIKE ? ORDER BY n", (campaign_id, f"%{q}%")).fetchall()
-    else:
-        rows = db().execute(
-            "SELECT id, n, title, worker, score, status FROM texts WHERE campaign_id = ?"
-            " AND status IN ('validated','forced') ORDER BY n", (campaign_id,)).fetchall()
-    return templates.TemplateResponse(request, "research.html",
-                                      {"camp": camp, "texts": rows, "q": q})
-
-
-@app.get("/export/{campaign_id}.md", response_class=PlainTextResponse)
-async def export_md(campaign_id: int):
-    camp = db().execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
-    if not camp:
-        return PlainTextResponse("introuvable", status_code=404)
-    lines = [f"# SOCIOV1 — {camp['subject']}", "",
-             f"Recherche de {camp['target']} textes — centre SOCIOV1",
-             "Changement climatique, justice environnementale, actions urgentes.", ""]
-    if camp["synthesis"]:
-        lines += ["## Synthèse finale", "", camp["synthesis"], ""]
-    lines.append("## Sommaire")
-    for r in db().execute("SELECT n, title FROM outline WHERE campaign_id = ? ORDER BY n",
-                          (campaign_id,)).fetchall():
-        lines.append(f"{r['n']}. {r['title']}")
-    for r in db().execute(
-            "SELECT n, title, worker, score, content FROM texts WHERE campaign_id = ?"
-            " AND status IN ('validated','forced') ORDER BY n", (campaign_id,)).fetchall():
-        lines += ["", f"---", "", f"## {r['n']}. {r['title']}",
-                  f"*{r['worker']} — score {r['score']}/10*", "", r["content"]]
-    return "\n".join(lines)
-
-
-@app.get("/export/{campaign_id}.html")
-async def export_html(campaign_id: int):
-    camp = db().execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
-    if not camp:
-        return PlainTextResponse("introuvable", status_code=404)
-    parts = [f"<h1>SOCIOV1 — {camp['subject']}</h1>"]
-    if camp["synthesis"]:
-        parts.append(f"<h2>Synthèse finale</h2><p>{camp['synthesis']}</p>")
-    for r in db().execute(
-            "SELECT n, title, worker, score, content FROM texts WHERE campaign_id = ?"
-            " AND status IN ('validated','forced') ORDER BY n", (campaign_id,)).fetchall():
-        parts.append(f"<article><h2>{r['n']}. {r['title']}</h2>"
-                     f"<p class=meta>{r['worker']} — score {r['score']}/10</p>"
-                     f"<p>{r['content']}</p></article>")
-    style = ("body{font-family:Georgia,serif;max-width:820px;margin:2rem auto;"
-             "line-height:1.6;color:#111}h1,h2{color:#0a6e6e}.meta{color:#666;"
-             "font-style:italic}article{border-top:1px solid #ccc;padding-top:1rem}")
-    html = (f"<!doctype html><html lang=fr><head><meta charset=utf-8>"
-            f"<title>SOCIOV1 — {camp['subject']}</title><style>{style}</style></head>"
-            f"<body>{''.join(parts)}</body></html>")
-    return HTMLResponse(html)
 
 
 def main() -> None:

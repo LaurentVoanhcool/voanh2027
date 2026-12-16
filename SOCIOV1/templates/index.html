@@ -1,32 +1,38 @@
 {% extends "base.html" %}
-{% block title %}SOCIOV1 — Centre de recherche{% endblock %}
+{% block title %}SOCIOV1 — Comités de recherche{% endblock %}
 {% block content %}
 <section class="hero">
-  <h1>Centre de recherche sociologique</h1>
-  <p>Écris un sujet précis. Le PLANIFICATEUR se programme tout seul (variables + sommaire
-  de {{ target }} textes), 10 ouvriers sociologues écrivent en parallèle, chacun sur sa
-  clé API, le VÉRIFICATEUR refuse les textes mécaniques, l'ACCÉLÉRATEUR reprogramme la
-  campagne en direct. Tu regardes tout le monde travailler.</p>
+  <h1>Centre de recherche — V2 « Revue »</h1>
+  <p>Pose ta question. L'IA <b>recrute elle-même 10 experts</b> parmi 40 domaines
+  (influenceur, militant pacifiste, dev vibe coding, journaliste, spécialiste TikTok…),
+  <b>leech les sources libres</b> (DuckDuckGo, arXiv, PubMed, Wikipédia, Crossref — sans clé,
+  sans inscription), t'adresse <b>3 QCM courts</b> pour affiner le résultat, puis produit
+  <b>un numéro de revue</b> : articles progressifs, fact-check, audit anti-redondance,
+  édito signé.</p>
   <form method="post" action="/campaign/new" class="new-campaign">
-    <input type="text" name="subject" required maxlength="400"
-           placeholder="Sujet précis — ex. : Canicule et inégalités à Marseille : qui meurt, qui décide, qui paye ?">
+    <input type="text" name="question" required maxlength="400"
+           placeholder="Ta question — ex. : Qui décide vraiment de l'air que respirent les quartiers pauvres ?">
     <label>Textes <input type="number" name="target" value="{{ target }}" min="10" max="400"></label>
-    <button type="submit">Lancer la recherche</button>
+    <label class="opt"><input type="checkbox" name="fact_check" value="1"> fact-check par lots</label>
+    <button type="submit">Composer le comité</button>
   </form>
+  <p class="hint">40 domaines disponibles : {{ domains | length }} profils — l'IA peut aussi inventer
+  le profil exact qu'il manque.</p>
 </section>
 <section class="grid">
 {% for c in campaigns %}
   <a class="card campaign" href="/campaign/{{ c.id }}">
     <div class="num">#{{ c.id }}</div>
-    <div class="subject">{{ c.subject }}</div>
+    <div class="subject">{{ c.question }}</div>
     <div class="meta">
       <span class="pill status-{{ c.status }}">{{ c.status }}</span>
-      <span>{{ c.done }}/{{ c.target }} textes</span>
+      <span>{{ c.done }}/{{ c.target }}</span>
       <span>{{ c.phase }}</span>
+      {% if c.titre_revue %}<span class="pill">revue : {{ c.titre_revue }}</span>{% endif %}
     </div>
   </a>
 {% else %}
-  <p class="empty">Aucune campagne. Lance la première.</p>
+  <p class="empty">Aucun numéro. Pose ta première question.</p>
 {% endfor %}
 </section>
 {% endblock %}

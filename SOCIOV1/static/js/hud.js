@@ -5,7 +5,7 @@ async function pollState() {
     const r = await fetch(`/api/campaign/${window.CAMPAIGN_ID}/state`);
     if (!r.ok) return;
     render(await r.json());
-  } catch (e) { /* réseau local : on retente au prochain cycle */ }
+  } catch (e) { /* réseau local, on retente au prochain cycle */ }
 }
 
 function render(s) {
@@ -16,42 +16,40 @@ function render(s) {
     gauge.style.setProperty("--pct", pct.toFixed(1));
     document.getElementById("gauge-text").textContent = `${c.done}/${c.total}`;
     document.getElementById("count-done").textContent = `${c.done} validés`;
+    document.getElementById("count-flagged").textContent = `${c.flagged} à revoir`;
     document.getElementById("count-writing").textContent = `${c.writing} en écriture`;
-    document.getElementById("count-pending").textContent = `${c.pending} en attente`;
     document.getElementById("phase").textContent = s.campaign.phase;
   }
 
   const rpm = document.getElementById("rpm-list");
   if (rpm) {
     rpm.innerHTML = s.rpm.map(k => {
-      const pct = Math.min(100, (k.rpm_used / k.rpm_limit) * 100);
+      const p = Math.min(100, (k.rpm_used / k.rpm_limit) * 100);
       return `<div class="rpm-line ${k.quarantined ? "quarantined" : ""}">
-        <span>${k.label}</span>
-        <span class="rpm-bar"><i style="width:${pct}%"></i></span>
+        <span>${esc(k.label)}</span>
+        <span class="rpm-bar"><i style="width:${p}%"></i></span>
         <span>${k.rpm_used}/${k.rpm_limit}${k.quarantined ? " ⚠" : ""}</span></div>`;
     }).join("") || "<p class='hint'>Aucune clé active.</p>";
   }
 
-  const vars = document.getElementById("vars-list");
-  if (vars) {
-    vars.innerHTML = s.variables.map(v =>
-      `<div class="var-line"><b>${esc(v.name)}</b> = ${esc(v.value)}<small>par ${esc(v.updated_by)}</small></div>`
-    ).join("") || "<p class='hint'>Le PLANIFICATEUR écrit ses variables…</p>";
+  const exp = document.getElementById("experts-list");
+  if (exp) {
+    exp.innerHTML = s.experts.map((e, i) => {
+      const w = s.workers[i];
+      const busy = w && w.current;
+      return `<div class="agent-line ${busy ? "busy" : "ok"}"><span class="dot"></span>
+        <div><b>${esc(e.name)}</b> <small>(${esc(e.domain)})</small><br>
+        <small>${busy ? `écrit n°${w.current.n} : ${esc(w.current.title)}` : esc(e.angle)}</small></div></div>`;
+    }).join("") || "<p class='hint'>Le RECRUTEUR compose le comité…</p>";
   }
 
-  const agents = document.getElementById("agents-list");
-  if (agents) {
-    const pipeline = ["PLANIFICATEUR", "SUPERVISEUR", "DISPATCHEUR",
-      "VÉRIFICATEUR", "ACCÉLÉRATEUR", "SYNTHÉTISEUR"];
-    const busyPipeline = new Set(s.events.slice(0, 6).map(e => e.agent));
-    let html = pipeline.map(a =>
-      `<div class="agent-line ${busyPipeline.has(a) ? "busy" : ""}"><span class="dot"></span>${a}</div>`
-    ).join("");
-    html += s.workers.map(w =>
-      `<div class="agent-line ${w.current ? "busy" : "ok"}"><span class="dot"></span>
-       ${esc(w.name)} — ${w.current ? `écrit n°${w.current.n} : ${esc(w.current.title)}` : "en attente"}</div>`
-    ).join("");
-    agents.innerHTML = html;
+  const reg = document.getElementById("registre-list");
+  if (reg) {
+    reg.innerHTML = Object.entries(s.registre).map(([family, items]) =>
+      `<div class="var-line"><b>${esc(family)}</b> — ${items.length} entrée(s)<small>` +
+      items.slice(0, 4).map(i => `${esc(i.value)} (x${i.count})`).join(" · ") +
+      `</small></div>`
+    ).join("") || "<p class='hint'>Le registre se remplit pendant la production…</p>";
   }
 
   const feed = document.getElementById("event-feed");
@@ -67,36 +65,54 @@ function render(s) {
       if (!seenTexts.has(t.n)) {
         seenTexts.add(t.n);
         const chip = document.createElement("div");
-        chip.className = "text-chip typing";
+        chip.className = "text-chip";
         chip.id = `chip-${t.n}`;
         chip.onclick = () => openText(t.n);
-        chip.innerHTML = `<span class="score">${t.score || "?"}/10</span>
-          <b>n°${t.n}</b> ${esc(t.title)}
-          <span class="tw">${esc(t.worker)}</span>
-          <span class="tail"></span>`;
+        chip.innerHTML = `<span class="score">${t.score ?? "?"}/10${t.flagged ? " ⚠" : ""}</span>
+          <b>n°${t.n}</b> ${esc(t.title)} <span class="tw">${esc(t.expert)}</span>
+          <span class="tail">${esc((t.summary || "").slice(0, 120))}</span>`;
         stream.prepend(chip);
-        typewrite(chip.querySelector(".tail"), t.tail, () => chip.classList.remove("typing"));
         if (stream.children.length > 14) stream.lastChild.remove();
       }
     });
   }
 
-  const syn = document.getElementById("synthesis-block");
-  if (syn && s.campaign.synthesis) {
-    syn.classList.remove("hidden");
-    document.getElementById("synthesis-text").textContent = s.campaign.synthesis;
+  renderQcm(s.qcm);
+
+  const audit = document.getElementById("audit-block");
+  if (audit && s.audit) {
+    audit.classList.remove("hidden");
+    audit.innerHTML = `<b>Audit :</b> similarité moy. ${s.audit.similarite?.moyenne ?? "—"} ·
+      ${s.audit.contradictions?.length ?? 0} contradiction(s) ·
+      ${s.audit.manquants?.length ?? 0} angle(s) manquant(s)`;
+  }
+
+  if (s.campaign.status === "done" && s.campaign.titre_revue && window.STATUS !== "done") {
+    window.STATUS = "done";
+    setTimeout(() => window.location = `/revue/${window.CAMPAIGN_ID}`, 2500);
   }
 }
 
-function typewrite(el, text, done) {
-  if (!text) { done && done(); return; }
-  let i = 0;
-  const step = Math.max(1, Math.round(text.length / 40));
-  const timer = setInterval(() => {
-    i += step;
-    el.textContent = text.slice(0, i);
-    if (i >= text.length) { clearInterval(timer); done && done(); }
-  }, 40);
+function renderQcm(qcm) {
+  const block = document.getElementById("qcm-block");
+  if (!block) return;
+  if (!qcm || !qcm.length) { block.classList.add("hidden"); return; }
+  block.classList.remove("hidden");
+  const form = document.getElementById("qcm-form");
+  if (form.dataset.rendered) return;
+  form.dataset.rendered = "1";
+  form.innerHTML = qcm.map(q => `
+    <div class="qcm-question"><p><b>${esc(q.question)}</b></p>
+      ${q.options.map((o, i) => `
+        <label class="qcm-opt"><input type="radio" name="answer_${q.idx}" value="${esc(o)}" ${i === 0 ? "" : ""}> ${esc(o)}</label>`).join("")}
+    </div>`).join("") + `<button type="submit">Valider et continuer</button>`;
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(form);
+    await fetch(`/campaign/${window.CAMPAIGN_ID}/qcm`, { method: "POST", body: fd });
+    form.dataset.rendered = "";
+    block.classList.add("hidden");
+  };
 }
 
 async function openText(n) {
@@ -105,7 +121,7 @@ async function openText(n) {
   const t = await r.json();
   document.getElementById("modal-title").textContent = `${t.n}. ${t.title}`;
   document.getElementById("modal-meta").textContent =
-    `${t.worker} — score ${t.score ?? "?"}/10 — statut ${t.status}`;
+    `${t.expert} — ${t.note || t.score + "/10"} — similarité ${t.similarity ?? "—"} — sources ${t.sources}`;
   document.getElementById("modal-body").textContent = t.content || "(en cours d'écriture)";
   document.getElementById("text-modal").classList.remove("hidden");
 }
@@ -120,7 +136,5 @@ function esc(s) {
 }
 
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
-if (document.getElementById("gauge") || document.getElementById("text-modal")) {
-  pollState();
-  setInterval(pollState, 2000);
-}
+pollState();
+setInterval(pollState, 2000);
