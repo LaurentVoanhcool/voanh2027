@@ -85,20 +85,34 @@ class Dispatcher:
 
     async def call(self, messages: list[dict], max_tokens: int = 1600,
                    temperature: float = 0.85, key: KeyState | None = None) -> tuple[str, KeyState]:
-        if key is None:
-            states = await self.refresh()
-            now = time.time()
-            free = [s for s in states if s.available(now)]
-            if not free:
-                raise RuntimeError("Aucune clé API disponible")
-            free.sort(key=lambda s: (s.in_flight, s.rpm_used(now), s.fail_streak))
-            key = free[0]
-        async with key.lock:
-            key.in_flight += 1
+        """Appel LLM avec bascule automatique : la clé demandée (ou la moins
+        chargée) d'abord, puis toutes les autres clés disponibles en secours."""
+        states = await self.refresh()
+        now = time.time()
+        if key is not None:
+            order = [s for s in states if s.key_id == key.key_id]
+            order += [s for s in states
+                      if s.key_id != key.key_id and s.available(now)]
+        else:
+            order = [s for s in states if s.available(now)]
+        if not order:
+            raise RuntimeError("Aucune clé API disponible")
+        order.sort(key=lambda s: (s.key_id != (key.key_id if key else -1),
+                                  s.in_flight, s.rpm_used(now), s.fail_streak))
+        last_error: Exception | None = None
+        for i, k in enumerate(order):
             try:
-                return await self._execute(key, messages, max_tokens, temperature)
-            finally:
-                key.in_flight -= 1
+                async with k.lock:
+                    k.in_flight += 1
+                    try:
+                        return await self._execute(k, messages, max_tokens, temperature)
+                    finally:
+                        k.in_flight -= 1
+            except Exception as exc:  # noqa: BLE001 — la clé suivante prend le relais
+                last_error = exc
+                if i < len(order) - 1:
+                    continue
+        raise last_error or RuntimeError("Aucune clé API disponible")
 
     async def _execute(self, key: KeyState, messages: list[dict],
                        max_tokens: int, temperature: float) -> tuple[str, KeyState]:
@@ -119,7 +133,10 @@ class Dispatcher:
                     last_error = "429 rate limit"
                     await asyncio.sleep(5)
                     continue
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    body = (resp.text or "")[:300]
+                    last_error = f"HTTP {resp.status_code} ({model}) : {body}"
+                    continue
                 data = resp.json()
                 text = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
                 tokens = data.get("usage", {}).get("total_tokens", 0)
