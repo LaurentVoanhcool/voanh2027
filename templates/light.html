@@ -1,0 +1,48 @@
+{% extends "light_base.html" %}
+{% block title %}Chat{% endblock %}
+{% block nav_chat %}active{% endblock %}
+{% block body %}
+<div id="user-name" hidden>{{ user.username }}</div>
+<div class="chat-layout">
+  <section class="chat-col">
+    <div class="hud-panel chat-head">
+      <select id="drawer-select" class="hud-select"></select>
+      <button class="btn sm ghost" onclick="newDrawer()"><i class="ti ti-folder-plus"></i> Tiroir</button>
+      <select id="size-select" class="hud-select" title="Taille d'image (défaut 1K)">
+        {% for s in sizes %}<option value="{{ s.value }}" {% if s.value == '1024x1024' %}selected{% endif %}>{{ s.label }}</option>{% endfor %}
+      </select>
+      <label class="small" style="display:flex;gap:.3rem;align-items:center;color:var(--muted)">
+        <input type="checkbox" id="auto-image" checked style="accent-color:var(--cyan)"> Image auto
+      </label>
+    </div>
+    <div id="messages" class="messages"></div>
+    <div id="proposals" class="hidden"></div>
+    <div id="img-preview" class="img-preview hidden">
+      <img id="img-preview-src" alt=""><button class="btn sm danger" onclick="clearImage()">✕</button>
+    </div>
+    <form id="chat-form" class="chat-input">
+      <label class="btn ghost sm attach" title="Joindre une image (img→txt)">
+        <i class="ti ti-photo-up"></i><input type="file" id="chat-image" accept="image/*" hidden>
+      </label>
+      <textarea id="chat-text" rows="2" placeholder="Pose ta question… l'IA choisit et te propose les 5 meilleurs workflows."></textarea>
+      <button class="btn primary" id="send-btn" type="submit"><i class="ti ti-send"></i></button>
+    </form>
+  </section>
+  <aside class="side-col hud-panel">
+    <h2 class="panel-title"><i class="ti ti-user-circle"></i> Utilisateur</h2>
+    <div id="side-user" class="side-block">—</div>
+    <h2 class="panel-title"><i class="ti ti-robot"></i> IA</h2>
+    <div id="side-ai" class="side-block">—</div>
+    <h2 class="panel-title"><i class="ti ti-heart-handshake"></i> Relation</h2>
+    <canvas id="rel-chart" height="110"></canvas>
+    <div id="side-rel" class="side-block">—</div>
+    <h2 class="panel-title"><i class="ti ti-brain"></i> Mémoire du tiroir</h2>
+    <div id="side-memory" class="side-block small">—</div>
+    <div class="row gap wrap-actions">
+      <button class="btn sm ghost" onclick="improveSelf()"><i class="ti ti-rocket"></i> S'améliorer</button>
+      <button class="btn sm ghost" onclick="drawerSettings()"><i class="ti ti-settings"></i> Tiroir</button>
+    </div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/light.js"></script>{% endblock %}
