@@ -27,6 +27,8 @@ def build_context(drawer_id: int, user_id: int) -> list[dict]:
         "Tu es l'IA de VOANH 2027, plateforme multi-agent futuriste créée par Laurent Voanh.",
         "Réponds en français, de façon structurée et utile.",
     ]
+    if drawer["persona"]:
+        system_parts.append("Ta persona pour ce tiroir : " + drawer["persona"])
     if user and user["profile_json"] and user["profile_json"] != "{}":
         system_parts.append("Profil utilisateur : " + user["profile_json"])
     if drawer["description"]:
@@ -77,7 +79,9 @@ async def maybe_summarize(drawer_id: int) -> None:
         {"role": "user", "content": f"Résumé précédent :\n{old['summary'] if old else ''}\n\n"
          f"Messages récents :\n{transcript}"},
     ]
-    summary = await dispatcher.chat(prompt, max_tokens=500)
+    drawer_user = conn.execute("SELECT user_id FROM drawers WHERE id = ?", (drawer_id,)).fetchone()
+    summary = await dispatcher.chat(prompt, max_tokens=500,
+                                    user_id=drawer_user["user_id"] if drawer_user else None)
     conn.execute("UPDATE drawers SET summary = ? WHERE id = ?", (summary, drawer_id))
     conn.commit()
 
@@ -97,7 +101,7 @@ async def extract_lessons(drawer_id: int, user_id: int) -> list[str]:
          ' ["Préférer les réponses en listes", "Ton sobre"]'},
         {"role": "user", "content": transcript},
     ]
-    raw = await dispatcher.chat(prompt, max_tokens=400)
+    raw = await dispatcher.chat(prompt, max_tokens=400, user_id=user_id)
     try:
         start, end = raw.find("["), raw.rfind("]")
         lessons = json.loads(raw[start:end + 1]) if start >= 0 else []

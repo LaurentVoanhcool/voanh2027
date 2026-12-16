@@ -69,7 +69,8 @@ async def run_job(job_id: int) -> None:
             if not current or current["status"] == "cancelled":
                 break
             chunk = [build_prompt(job["prompt"], style)] * min(wave, remaining - i)
-            await dispatcher.parallel_images(chunk, job["size"], on_one)
+            await dispatcher.parallel_images(chunk, job["size"], on_one,
+                                             user_id=job["user_id"])
         status = db().execute("SELECT status FROM image_jobs WHERE id = ?",
                               (job_id,)).fetchone()
         if status and status["status"] == "running":

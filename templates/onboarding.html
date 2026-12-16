@@ -5,10 +5,13 @@
   <div class="hud-panel wide">
     <h1 class="glitch" data-text="INITIALISATION">INITIALISATION</h1>
     <p class="muted center">L'IA va créer ton espace dédié : tiroirs, agents, stats.</p>
+    <p class="muted center small">💡 Tu peux coller tes clés ici (une par ligne) — ou plus tard dans <a href="/dashboard">Dashboard → Mes clés API</a></p>
     <form id="onb-form" class="hud-form">
       <label>Qui es-tu ?<textarea name="identity" required placeholder="Ex : Laurent, 42 ans, créateur…"></textarea></label>
       <label>Que fais-tu ?<textarea name="activity" required placeholder="Ex : créateur TikTok 200k abonnés, NFT, IA, art numérique…"></textarea></label>
       <label>Que veux-tu ?<textarea name="wants" required placeholder="Ex : générer du contenu en masse, gérer mes campagnes, coder plus vite…"></textarea></label>
+      <label>Tes clés API Agnes <span class="muted">(une par ligne, autant que tu veux — optionnel si déjà fournies à l'inscription)</span>
+        <textarea name="keys" rows="4" placeholder="sk-xxxxxxx...&#10;sk-yyyyyyy..."></textarea></label>
       <button class="btn primary wide" type="submit" id="onb-btn"><i class="ti ti-wand"></i> Générer mon espace</button>
       <p class="err" id="onb-err"></p>
     </form>
@@ -23,11 +26,15 @@ document.getElementById('onb-form').onsubmit=async e=>{
   const btn=document.getElementById('onb-btn'); loaderOn(btn);
   document.getElementById('onb-err').textContent='';
   const fd=new FormData(e.target);
-  const body={identity:fd.get('identity'),activity:fd.get('activity'),wants:fd.get('wants')};
+  const body={identity:fd.get('identity'),activity:fd.get('activity'),wants:fd.get('wants'),keys:fd.get('keys')};
   try{
     const res=await fetch('/api/onboarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok){
+      let msg='Erreur '+res.status;
+      try{ const j=await res.json(); msg=j.detail||msg; }catch(e){ msg=await res.text(); }
+      throw new Error(msg);
+    }
     const j=await res.json();
-    if(!res.ok) throw new Error(j.detail||'Erreur');
     const box=document.getElementById('onb-result');
     box.classList.remove('hidden');
     box.innerHTML=`<h3 class="ok-c">✅ ${j.plan.greeting||'Espace généré'}</h3>

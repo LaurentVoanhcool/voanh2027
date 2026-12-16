@@ -7,8 +7,58 @@ REM ================================================================
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
+REM PYTHONPATH explicite : garantit que le package 'app' est importable
+REM quel que soit le shell, le raccourci ou la config de l'utilisateur.
+set "PYTHONPATH=%~dp0"
 title VOANH 2027 - Systeme multi-agents de Laurent Voanh
 set "PY="
+set "REPO=https://github.com/LaurentVoanhcool/voanh2027.git"
+set "BRANCH=vibe/voanh2027-core-f3db90"
+
+REM ================================================================
+REM  ETAPE 0/6 : Recuperation automatique du projet complet
+REM ================================================================
+if exist "%~dp0app\main.py" goto :project_ok
+
+echo.
+echo   ┌────────────────────────────────────────────────────────────┐
+echo   │  ETAPE 0/6 : TELECHARGEMENT DU PROJET                      │
+echo   │                                                            │
+echo   │    [HAL] "Les fichiers manquent. Je rapatrie le depot."      │
+echo   │    [HAL] "Loi 1 : je protege l'installation de Laurent."     │
+echo   └────────────────────────────────────────────────────────────┘
+echo.
+
+where git >nul 2>nul
+if %errorlevel%==0 (
+  echo   [..] git detecte : clone de la branche %BRANCH%...
+  if exist "%TEMP%\voanh2027_src" rmdir /s /q "%TEMP%\voanh2027_src"
+  git clone --depth 1 -b "%BRANCH%" "%REPO%" "%TEMP%\voanh2027_src"
+) else (
+  echo   [..] git absent : telechargement du ZIP de la branche...
+  powershell -NoProfile -Command "$b='%BRANCH%'; $z=Join-Path $env:TEMP 'voanh2027.zip'; Invoke-WebRequest -Uri ('https://github.com/LaurentVoanhcool/voanh2027/archive/refs/heads/' + $b + '.zip') -OutFile $z; if (Test-Path (Join-Path $env:TEMP 'voanh2027_src')) { Remove-Item -Recurse -Force (Join-Path $env:TEMP 'voanh2027_src') }; Expand-Archive -Path $z -DestinationPath (Join-Path $env:TEMP 'voanh2027_src')"
+)
+
+if not exist "%TEMP%\voanh2027_src" (
+  echo   [X] Telechargement impossible. Verifiez la connexion internet.
+  pause
+  exit /b 1
+)
+
+REM Copie : git clone = dossier direct ; ZIP GitHub = sous-dossier voanh2027-<branche>
+powershell -NoProfile -Command "$root = Join-Path $env:TEMP 'voanh2027_src'; if (Test-Path (Join-Path $root 'app\main.py')) { $src = $root } else { $src = (Get-ChildItem $root -Directory | Where-Object { Test-Path (Join-Path $_.FullName 'app\main.py') } | Select-Object -First 1).FullName }; if ($src) { Copy-Item -Path (Join-Path $src '*') -Destination '%~dp0' -Recurse -Force } else { exit 1 }"
+
+if not exist "%~dp0app\main.py" (
+  echo   [X] Le projet n'a pas pu etre rapatrie. Telechargez le ZIP de la
+  echo       pull request #1 manuellement depuis GitHub.
+  pause
+  exit /b 1
+)
+echo   [OK] Projet complet rapatrie dans %~dp0
+echo.
+
+:project_ok
+
 
 goto :banner_start
 
@@ -140,6 +190,11 @@ echo   │    [HAL] "Elle sera construite par l'IA, affinée par        │
 echo   │          Laurent. Je ne la couperai pas cette fois."        │
 echo   └────────────────────────────────────────────────────────────┘
 "%VPY%" -m app.bootstrap
+if errorlevel 1 (
+  echo   [X] Echec de l'initialisation de la base. Lisez l'erreur ci-dessus.
+  pause
+  exit /b 1
+)
 echo   [OK] Base prete : data\voanh2027.db
 
 REM ================================================================
@@ -167,4 +222,9 @@ echo   ║   "Daisy, Daisy, give me your API key do..." — HAL (calme)   ║
 echo   ╚══════════════════════════════════════════════════════════════╝
 echo.
 "%VPY%" -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+if errorlevel 1 (
+  echo.
+  echo   [X] Le serveur ne s'est pas lance. Lisez l'erreur ci-dessus.
+  echo   [X] HAL suggere : verifiez que le dossier 'app' est present et complet.
+)
 pause

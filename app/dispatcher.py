@@ -21,6 +21,7 @@ from .db import db
 class KeyState:
     key_id: int
     api_key: str
+    user_id: int | None = None
     label: str = ""
     in_flight: int = 0
     fail_streak: int = 0
@@ -29,7 +30,12 @@ class KeyState:
 
 
 class Dispatcher:
-    """Agent maître : dispatch intelligent des requêtes sur le pool de clés."""
+    """Agent maître : dispatch intelligent des requêtes sur le pool de clés.
+
+    Clés privées (user_id = propriétaire) + clés partagées (user_id = NULL,
+    ajoutées par l'Admin). Chaque requête n'utilise que les clés de
+    l'utilisateur courant et les clés partagées.
+    """
 
     def __init__(self) -> None:
         self.states: dict[int, KeyState] = {}
@@ -43,7 +49,7 @@ class Dispatcher:
 
     async def refresh_keys(self) -> None:
         rows = db().execute(
-            "SELECT id, api_key, label FROM api_keys WHERE active = 1 ORDER BY id"
+            "SELECT id, api_key, label, user_id FROM api_keys WHERE active = 1 ORDER BY id"
         ).fetchall()
         async with self.lock:
             existing = {r["id"] for r in rows}
@@ -52,16 +58,22 @@ class Dispatcher:
                     del self.states[kid]
             for r in rows:
                 if r["id"] not in self.states:
-                    self.states[r["id"]] = KeyState(r["id"], r["api_key"], r["label"] or "")
+                    self.states[r["id"]] = KeyState(
+                        r["id"], r["api_key"], r["user_id"], r["label"] or ""
+                    )
 
     def _available(self, state: KeyState) -> bool:
         return state.quarantined_until <= time.time()
 
-    async def _pick(self, n: int = 1) -> list[KeyState]:
+    async def _pick(self, n: int = 1, user_id: int | None = None) -> list[KeyState]:
         await self.refresh_keys()
         now = time.time()
         async with self.lock:
-            candidates = [s for s in self.states.values() if self._available(s)]
+            candidates = [
+                s for s in self.states.values()
+                if self._available(s)
+                and (user_id is None or s.user_id in (user_id, None))
+            ]
             candidates.sort(key=lambda s: (s.in_flight, len(
                 [t for t in s.window_requests if now - t < config.RPM_WINDOW_SECONDS]
             ), s.fail_streak))
@@ -135,11 +147,17 @@ class Dispatcher:
             state.in_flight -= 1
 
     async def _attempt_all(self, kind: str, build_payload, url: str,
-                           timeout: float) -> dict:
+                           timeout: float, user_id: int | None = None) -> dict:
+        await self.refresh_keys()
+        if not self.states:
+            raise RuntimeError(
+                "Aucune clé Agnes active — collez vos clés (une par ligne) dans le "
+                "formulaire ou dans Dashboard → Mes clés API."
+            )
         errors: list[str] = []
         tried: set[int] = set()
         for _ in range(config.MAX_QUEUE_ATTEMPTS):
-            candidates = await self._pick(len(self.states) or 1)
+            candidates = await self._pick(len(self.states) or 1, user_id)
             progressed = False
             for state in candidates:
                 if state.key_id in tried:
@@ -159,31 +177,47 @@ class Dispatcher:
     # ---------------- API publique ----------------
 
     async def chat(self, messages: list[dict], model: str | None = None,
-                   max_tokens: int = 2000, temperature: float = 0.7) -> str:
+                   max_tokens: int = 2000, temperature: float = 0.7,
+                   user_id: int | None = None,
+                   max_continuations: int = 3) -> str:
+        """Chat avec continuation automatique : si la réponse est coupée par la
+        fenêtre max de tokens (finish_reason='length'), on demande la suite
+        jusqu'à max_continuations fois et on recolle les morceaux."""
         models = [model] if model else [config.AGNES_TEXT_MODEL,
                                         config.AGNES_TEXT_MODEL_FALLBACK]
         last_error: Exception | None = None
         for m in models:
             try:
-                data = await self._attempt_all(
-                    "chat",
-                    lambda m=m: {"model": m, "messages": messages,
-                                 "max_tokens": max_tokens,
-                                 "temperature": temperature},
-                    config.AGNES_CHAT_URL, config.CHAT_TIMEOUT,
-                )
-                content = data["choices"][0]["message"]["content"]
-                if isinstance(content, list):
-                    content = " ".join(
-                        p.get("text", "") for p in content if isinstance(p, dict)
+                work = [dict(x) for x in messages]
+                parts: list[str] = []
+                for _ in range(max_continuations + 1):
+                    data = await self._attempt_all(
+                        "chat",
+                        lambda m=m, w=work: {"model": m, "messages": w,
+                                             "max_tokens": max_tokens,
+                                             "temperature": temperature},
+                        config.AGNES_CHAT_URL, config.CHAT_TIMEOUT, user_id,
                     )
-                return content
+                    choice = data["choices"][0]
+                    content = choice["message"]["content"]
+                    if isinstance(content, list):
+                        content = " ".join(
+                            p.get("text", "") for p in content if isinstance(p, dict)
+                        )
+                    parts.append(content)
+                    if choice.get("finish_reason") != "length":
+                        break
+                    work.append({"role": "assistant", "content": content})
+                    work.append({"role": "user", "content":
+                                 "Continue exactement là où tu t'es arrêté, sans répéter."})
+                return "".join(parts)
             except Exception as exc:  # noqa: BLE001
                 last_error = exc
         raise RuntimeError(f"Chat impossible : {last_error}")
 
     async def image(self, prompt: str, size: str = "1024x1024",
-                    model: str | None = None) -> tuple[bytes, str]:
+                    model: str | None = None,
+                    user_id: int | None = None) -> tuple[bytes, str]:
         models = [model] if model else config.AGNES_IMAGE_MODEL_FALLBACKS
         last_error: Exception | None = None
         for m in models:
@@ -192,7 +226,7 @@ class Dispatcher:
                     "image",
                     lambda m=m: {"model": m, "prompt": prompt, "size": size,
                                  "n": 1, "response_format": "b64_json"},
-                    config.AGNES_IMAGE_URL, config.IMAGE_TIMEOUT,
+                    config.AGNES_IMAGE_URL, config.IMAGE_TIMEOUT, user_id,
                 )
                 b64 = data["data"][0].get("b64_json")
                 if not b64:
@@ -203,14 +237,15 @@ class Dispatcher:
         raise RuntimeError(f"Image impossible : {last_error}")
 
     async def parallel_images(self, prompts: list[str], size: str,
-                              on_one) -> None:
+                              on_one, user_id: int | None = None) -> None:
         """Lance les prompts en vagues parallèles (une clé = une image à la fois)."""
+        await self.refresh_keys()
         sem = asyncio.Semaphore(max(1, len(self.states) or 1))
 
         async def one(p: str):
             async with sem:
                 try:
-                    data, model = await self.image(p, size)
+                    data, model = await self.image(p, size, user_id=user_id)
                     await on_one(p, data, model, None)
                 except Exception as exc:  # noqa: BLE001
                     await on_one(p, b"", "", str(exc))
@@ -221,13 +256,18 @@ class Dispatcher:
 dispatcher = Dispatcher()
 
 
-def key_stats_snapshot() -> list[dict]:
-    rows = db().execute(
-        "SELECT k.id, k.label, k.active, s.requests_total, s.requests_ok,"
+def key_stats_snapshot(user_id: int | None = None) -> list[dict]:
+    query = (
+        "SELECT k.id, k.user_id, k.label, k.active, s.requests_total, s.requests_ok,"
         " s.requests_fail, s.tokens_total, s.images_total, s.fail_streak,"
         " s.quarantined_until"
-        " FROM api_keys k LEFT JOIN key_stats s ON s.key_id = k.id ORDER BY k.id"
-    ).fetchall()
+        " FROM api_keys k LEFT JOIN key_stats s ON s.key_id = k.id"
+    )
+    params: tuple = ()
+    if user_id is not None:
+        query += " WHERE k.user_id = ? OR k.user_id IS NULL"
+        params = (user_id,)
+    rows = db().execute(query + " ORDER BY k.id", params).fetchall()
     out = []
     now = time.time()
     for r in rows:
