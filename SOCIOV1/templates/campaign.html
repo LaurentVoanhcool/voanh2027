@@ -1,26 +1,32 @@
 {% extends "base.html" %}
-{% block title %}SOCIOV1 — Campagne #{{ camp.id }}{% endblock %}
+{% block title %}SOCIOV1 — Numéro #{{ camp.id }}{% endblock %}
 {% block content %}
 <div class="campaign-head">
-  <h1>#{{ camp.id }} — {{ camp.subject }}</h1>
+  <h1>#{{ camp.id }} — {{ camp.question }}</h1>
   <div class="head-actions">
-    <a class="btn" href="/research/{{ camp.id }}">Consulter la recherche</a>
-    <a class="btn" href="/export/{{ camp.id }}.md">Export Markdown</a>
+    <a class="btn" href="/revue/{{ camp.id }}">La revue</a>
+    <a class="btn" href="/export/{{ camp.id }}.md">Export MD</a>
     <a class="btn" href="/export/{{ camp.id }}.html">Export HTML</a>
-    {% if camp.status == 'running' %}
+    {% if camp.status == 'running' or camp.status == 'qcm' %}
     <form method="post" action="/campaign/{{ camp.id }}/cancel"><button class="danger">Annuler</button></form>
     {% endif %}
   </div>
+</div>
+
+<div id="qcm-block" class="qcm hidden">
+  <h3>QCM — 30 secondes pour beaucoup plus de précision</h3>
+  <form id="qcm-form"></form>
 </div>
 
 <section class="hud-row">
   <div class="gauge-block">
     <div class="gauge" id="gauge"><span id="gauge-text">0/0</span></div>
     <div class="gauge-legend">
-      <span id="count-done">0 validés</span> · <span id="count-writing">0 en écriture</span> ·
-      <span id="count-pending">0 en attente</span>
+      <span id="count-done">0 validés</span> · <span id="count-flagged">0 à revoir</span> ·
+      <span id="count-writing">0 en écriture</span>
     </div>
     <div class="phase" id="phase">—</div>
+    <div id="audit-block" class="audit hidden"></div>
   </div>
   <div class="rpm-block">
     <h3>Pool de clés — RPM individuel</h3>
@@ -29,13 +35,13 @@
 </section>
 
 <section class="hud-row">
-  <div class="vars-block">
-    <h3>Variables auto-générées <small>l'IA se programme par le haut</small></h3>
-    <div id="vars-list" class="vars-list"></div>
+  <div class="experts-block">
+    <h3>Comité recruté par l'IA <small>10 experts parmi 40 domaines</small></h3>
+    <div id="experts-list" class="experts-list"></div>
   </div>
-  <div class="agents-block">
-    <h3>Agents en direct</h3>
-    <div id="agents-list" class="agents-list"></div>
+  <div class="vars-block">
+    <h3>Registre partagé <small>5 familles — MetaGPT pool</small></h3>
+    <div id="registre-list" class="vars-list"></div>
   </div>
 </section>
 
@@ -45,7 +51,7 @@
     <div id="event-feed" class="event-feed"></div>
   </div>
   <div class="texts-block">
-    <h3>Textes qui arrivent <small>clique pour lire</small></h3>
+    <h3>Textes qui arrivent</h3>
     <div id="text-stream" class="text-stream"></div>
   </div>
 </section>
@@ -59,11 +65,6 @@
   </div>
 </div>
 
-<div class="synthesis hidden" id="synthesis-block">
-  <h3>Synthèse finale du SYNTHÉTISEUR</h3>
-  <p id="synthesis-text"></p>
-</div>
-
-<script>window.CAMPAIGN_ID = {{ camp.id }};</script>
+<script>window.CAMPAIGN_ID = {{ camp.id }}; window.STATUS = "{{ camp.status }}";</script>
 <script src="/static/js/hud.js"></script>
 {% endblock %}
