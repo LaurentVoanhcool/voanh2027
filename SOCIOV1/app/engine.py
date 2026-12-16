@@ -31,6 +31,22 @@ def _variables(campaign_id: int) -> str:
     return "\n".join(f"- {r['name']} : {r['value']}" for r in rows) or "(aucune)"
 
 
+def _used_phrases(campaign_id: int) -> str:
+    rows = db().execute(
+        "SELECT DISTINCT phrase FROM used_phrases WHERE campaign_id = ?"
+        " ORDER BY id DESC LIMIT 30", (campaign_id,)).fetchall()
+    return "\n".join(f"- {r['phrase']}" for r in rows) or "(campagne neuve : tu inaugures le style)"
+
+
+def _remember_phrases(campaign_id: int, slogans) -> None:
+    for s in slogans[:5]:
+        if isinstance(s, str) and s.strip():
+            db().execute(
+                "INSERT INTO used_phrases(campaign_id, phrase) VALUES (?, ?)",
+                (campaign_id, s.strip()[:160]))
+    db().commit()
+
+
 def _save_variables(campaign_id: int, data: dict, author: str) -> int:
     n = 0
     for name, value in data.items():
@@ -136,6 +152,7 @@ async def _supervise(campaign_id: int, subject: str, target: int) -> str:
 async def _produce_one(campaign_id: int, subject: str, words: int, notes: str,
                        worker: str, key, item, prev) -> None:
     n = item["n"]
+    used = _used_phrases(campaign_id)
     db().execute("UPDATE texts SET status = 'writing', worker = ?"
                  " WHERE campaign_id = ? AND n = ?", (worker, campaign_id, n))
     db().commit()
@@ -145,7 +162,7 @@ async def _produce_one(campaign_id: int, subject: str, words: int, notes: str,
     content = await _llm(campaign_id, worker, [
         {"role": "system", "content": agents.WORKER.format(
             name=worker, theme=config.THEME, n=n, subject=subject,
-            variables=variables, title=item["title"], angle=item["angle"],
+            variables=variables, used=used, title=item["title"], angle=item["angle"],
             prev_n=prev["n"] if prev else "—",
             prev_title=prev["title"] if prev else "premier texte",
             words=words, rules=config.ANTI_MECHANICAL_RULES, supervisor=notes)}],
@@ -170,23 +187,27 @@ async def _produce_one(campaign_id: int, subject: str, words: int, notes: str,
             log_event(campaign_id, "VÉRIFICATEUR", f"Indisponible : {exc}", "warn")
             verdict = {"score": 5, "verdict": "ok", "reason": ""}
             break
-        if verdict.get("verdict") == "ok" or attempt == 2:
+        if verdict.get("verdict") == "ok" and verdict.get("coquilles") != "oui" or attempt == 2:
             break
         log_event(campaign_id, "VÉRIFICATEUR",
                      f"n°{n} refusé ({verdict.get('score')}/10) : {verdict.get('reason')}", "warn")
         content = await _llm(campaign_id, worker, [
             {"role": "system", "content": agents.REWRITE.format(
                 name=worker, reason=verdict.get("reason", ""), n=n,
-                title=item["title"], words=words,
+                title=item["title"], words=words, used=_used_phrases(campaign_id),
                 rules=config.ANTI_MECHANICAL_RULES, content=content)}],
             max_tokens=2000, key=key, temperature=0.95)
 
     status = "validated" if verdict.get("verdict") == "ok" else "forced"
+    note = f"score {verdict.get('score')}/10 — {verdict.get('reason', '')}"
+    if verdict.get("coquilles") == "oui" and status == "forced":
+        note += " — coquilles signalées, réécriture forcée"
     db().execute(
-        "UPDATE texts SET content = ?, status = ?, score = ?, attempts = ?,"
+        "UPDATE texts SET content = ?, status = ?, score = ?, attempts = ?, note = ?,"
         " updated_at = datetime('now') WHERE campaign_id = ? AND n = ?",
-        (content, status, verdict.get("score"), attempts, campaign_id, n))
+        (content, status, verdict.get("score"), attempts, note, campaign_id, n))
     db().commit()
+    _remember_phrases(campaign_id, verdict.get("slogans") or [])
     log_event(campaign_id, worker,
                  f"n°{n} validé — score {verdict.get('score')}/10", "ok")
 

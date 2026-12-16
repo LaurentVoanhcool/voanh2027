@@ -55,8 +55,14 @@ CREATE TABLE IF NOT EXISTS texts (
     status TEXT NOT NULL DEFAULT 'pending',
     score INTEGER,
     attempts INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
     updated_at TEXT NOT NULL DEFAULT (datetime('now')),
     UNIQUE(campaign_id, n)
+);
+CREATE TABLE IF NOT EXISTS used_phrases (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+    phrase TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,6 +91,10 @@ def connect() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        try:
+            conn.execute("ALTER TABLE texts ADD COLUMN note TEXT")
+        except sqlite3.OperationalError:
+            pass
         conn.commit()
         _local.conn = conn
     return conn

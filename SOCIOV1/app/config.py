@@ -30,9 +30,10 @@ THEME = (
 ANTI_MECHANICAL_RULES = (
     "INTERDITS absolus : « En conclusion », « Il est important de noter », "
     "« Dans cet article », « il convient de », les listes à puces, les titres "
-    "génériques du type « Introduction », toute tournure de rapport administratif. "
-    "STYLE voulu : fulgurant, incarné, phrases courtes qui frappent, images "
-    "concrètes, chiffres réels, noms de lieux et de personnes, colère maîtrisée, "
-    "rigueur sociologique (Bourdieu, Haraway, Latour, Mbembe peuvent être cités "
-    "quand c'est juste)."
+    "génériques du type « Introduction », toute tournure de rapport administratif, "
+    "les rafales d'injonctions (« sortez », « reprenez », « fuyez ») et le pathos "
+    "saturé. STYLE voulu : presse d'enquête — phrases nettes, images concrètes, "
+    "ton critique mais argumenté. Rigueur sociologique : un théoricien cité doit "
+    "être expliqué en une phrase et servir l'argument ; toute statistique doit "
+    "être réelle ou reformulée avec prudence."
 )

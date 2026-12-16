@@ -105,7 +105,7 @@ async function openText(n) {
   const t = await r.json();
   document.getElementById("modal-title").textContent = `${t.n}. ${t.title}`;
   document.getElementById("modal-meta").textContent =
-    `${t.worker} — score ${t.score ?? "?"}/10 — statut ${t.status}`;
+    `${t.worker} — ${t.note || `score ${t.score ?? "?"}/10`} — statut ${t.status}`;
   document.getElementById("modal-body").textContent = t.content || "(en cours d'écriture)";
   document.getElementById("text-modal").classList.remove("hidden");
 }

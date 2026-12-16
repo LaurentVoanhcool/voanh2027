@@ -105,7 +105,7 @@ async def campaign_state(campaign_id: int):
 @app.get("/api/campaign/{campaign_id}/text/{n}")
 async def get_text(campaign_id: int, n: int):
     row = db().execute(
-        "SELECT n, title, worker, status, score, content FROM texts"
+        "SELECT n, title, worker, status, score, note, content FROM texts"
         " WHERE campaign_id = ? AND n = ?", (campaign_id, n)).fetchone()
     if not row:
         return JSONResponse({"error": "not found"}, status_code=404)

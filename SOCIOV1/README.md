@@ -31,15 +31,30 @@ automatique.
 
 ```
 PLANIFICATEUR      écrit LUI-MÊME ses variables de travail (auto-programmation)
-                   puis le sommaire : 200 titres/angles cohérents et progressifs
+                   puis le sommaire : 200 titres/angles cohérents, progressifs
+                   et non redondants (un angle = un mécanisme/territoire/acteur
+                   nouveau)
 SUPERVISEUR        relit le sommaire, transmet des consignes aux ouvriers
 DISPATCHEUR        assigne les textes, 10 ouvriers en parallèle, 1 ouvrier = 1 clé
-OUVRIERS (×10)     écrivent ~500 mots par texte, ton fulgurant, anti-mécanique
-VÉRIFICATEUR       note chaque texte /10, refuse le hors-sujet et le mécanique,
-                   renvoie en réécriture (1 passe max)
+OUVRIERS (×10)     ~500 mots par texte, style presse d'enquête. Règle d'or
+                   anti-redondance : une idée = un développement unique, et le
+                   REGISTRE des formules déjà utilisées dans la campagne leur
+                   est transmis (interdiction de les réutiliser). Rigueur
+                   factuelle : pas de statistique inventée, théoriciens cités
+                   uniquement expliqués et utiles (2 max par texte)
+VÉRIFICATEUR       note chaque texte avec une GRILLE /10 (pertinence 0-3,
+                   non-répétition 0-3, style presse 0-2, rigueur 0-2), refuse le
+                   hors-sujet, le mécanique, le pathos en rafale ET les
+                   coquilles → réécriture (1 passe max). Extrait les formules
+                   marquantes de chaque texte pour alimenter le registre
 ACCÉLÉRATEUR       toutes les ~50 textes, PEUT RÉÉCRIRE les variables en live
+                   (notamment pour forcer un déplacement d'angle si la campagne
+                   tourne en boucle)
 SYNTHÉTISEUR       synthèse finale + 5 actions urgentes
 ```
+
+Chaque texte validé porte sa note **justifiée** (visible dans la modale de
+lecture et les exports).
 
 ## Voir en live (`/campaign/<id>`)
 
