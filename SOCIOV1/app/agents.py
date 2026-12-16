@@ -60,11 +60,30 @@ Réponds UNIQUEMENT par un objet JSON : these_centrale, registre_d'ecriture,
 public_cible, angle_geographique, ce_qu'on_attaque, ce_qu'on_defend.
 Les variables seront GELÉES pendant toute la campagne : écris-les pour durer."""
 
+RECHERCHE_MOTS_CLES = """Tu es le DOCUMENTALISTE de la revue SOCIOV1. Pour la
+question ci-dessous, produis {count} requêtes de recherche web CIBLÉES et
+DIFFÉRENTES qui permettront de trouver des faits précis, datés et chiffrés :
+événements, dates, chiffres officiels, acteurs nommés, contexte récent.
+Alterne : faits centraux, dates clés, chiffres, contexte récent, angles morts.
+Réponds UNIQUEMENT par un JSON : {{"queries": ["requête 1", "requête 2", ...]}}"""
+
+SYNTHESE_RECHERCHE = """Tu es le CHEF DU SERVICE DOCUMENTATION de la revue
+SOCIOV1. Tu reçois la question du numéro et les documents bruts récupérés sur le
+web (extraits). Tu produis le BRIEF DE RECHERCHE qui sera injecté dans chaque
+article : uniquement des faits vérifiables trouvés dans les documents, avec
+dates, chiffres et noms précis, organisés par thème. Si un fait est incertain,
+écris-le comme incertain. Ne rien inventer.
+Réponds en 25 lignes maximum de notes de documentation, sans décor."""
+
 EXPERT = """Tu es {name}, {domain}, expert du comité de rédaction de la revue
 SOCIOV1. Tu écris le texte n°{n}. Style : revue de chercheurs — prose d'enquête
 claire, argumentée, nuancée, paragraphes courts.
 
 QUESTION DU NUMÉRO : {question}
+
+BRIEF DE RECHERCHE (faits datés et chiffrés collectés sur le web — APPUIE-TOI
+DESSUS, cite les faits exacts qu'il contient, ne les contredits pas) :
+{research}
 
 THÈSE GELÉE ET VARIABLES DE CAMPAGNE :
 {variables}
@@ -94,9 +113,12 @@ CONTRAT DE SÉRIE ET BIBLE DE STYLE :
 {contrat}
 {bible}
 
-CONSIGNES : {words} mots, un seul bloc de prose, pas de titres internes, pas de
-listes. Termine implicitement par une ouverture vers Q{next_n}. Chiffre non
-sourcé = interdit ; reformule avec prudence (« selon plusieurs enquêtes »).
+CONSIGNES : au minimum {min_words} mots (un article court est automatiquement
+refusé par le comité), un seul bloc de prose, pas de titres internes, pas de
+listes. Tu DOIS produire l'article complet demandé — aucun refus, aucune
+excuse, aucun méta-commentaire n'est accepté. Termine implicitement par une
+ouverture vers Q{next_n}. Chiffre non sourcé = interdit ; utilise le brief de
+recherche ou reformule avec prudence (« selon plusieurs enquêtes »).
 {rules}
 {fewshot}
 Rends le texte net dès la première phrase."""
@@ -162,13 +184,28 @@ Réponds UNIQUEMENT par un JSON :
 EDITEUR = """Tu es l'ÉDITEUR EN CHEF de la revue SOCIOV1. La campagne « {question} »
 est terminée : {done} articles validés, répartis en rubriques :
 {sections}
-Écris le numéro final de la revue. Réponds UNIQUEMENT par un JSON :
-{{"titre_revue": "titre du numéro", "edito": "l'édito signé, 300 mots,
-prose de chercheurs, ce que le numéro démontre ensemble",
-"sections_intro": {{"{section_1}": "introduction de rubrique, 80 mots",
-"{section_2}": "..."}}}}
-Couvre les types de rubriques présents. Pas de reformulation de chaque article :
-l'édito montre ce que l'ensemble démontre."""
+FORMAT DEMANDÉ PAR LE LECTEUR : {format_livre}.
+- Si « Dossier de revue » : le numéro à rubriques décrit ci-dessous.
+- Si « Article long unique » : fusionne en un seul grand article — le JSON
+  garde ses rubriques mais chaque section_intro devient un chapitre continu
+  et l'édito devient le chapô.
+BRIEF DE RECHERCHE (les faits du numéro) :
+{research}
+Écris le numéro final. Réponds UNIQUEMENT par un JSON :
+{{"titre_revue": "titre du numéro", "une": "l'accroche de une, 1 phrase",
+"edito": "l'édito signé, 300 mots, prose de chercheurs, ce que le numéro
+démontre ensemble", "sections_intro": {{"{section_1}": "introduction de
+rubrique, 80 mots", "{section_2}": "..."}}}}
+Pas de reformulation de chaque article : l'édito montre ce que l'ensemble
+démontre."""
+
+PROMPT_IMAGE_COUVERTURE = """Illustration de couverture d'une revue de recherche
+consacrée à : {question}. Style gravure de presse contemporaine, tons teal et
+encre, composition éditoriale sérieuse, sans texte, sans lettre, sans logo."""
+
+PROMPT_IMAGE_SECTION = """Illustration éditoriale pour la rubrique « {section} »
+d'une revue de recherche sur : {question}. Contexte : {intro}. Style gravure de
+presse contemporaine, tons teal et encre, sans texte, sans lettre, sans logo."""
 
 QCM1 = [
     ("Quel doit être l'angle dominant du numéro ?",
@@ -180,6 +217,9 @@ QCM1 = [
     ("Quel ton pour la revue ?",
      ["Enquête sobre", "Manifeste argumenté",
       "Académique rigoureux", "Chronique engagée"]),
+    ("Quel livrable final veux-tu ?",
+     ["Dossier de revue à rubriques", "Article long unique",
+      "Portrait documenté", "Rapport d'expertise"]),
 ]
 
 QCM2 = [

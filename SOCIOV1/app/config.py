@@ -10,6 +10,15 @@ DB_PATH = DATA_DIR / "sociov2.db"
 AGNES_BASE = os.environ.get("SOCIOV1_AGNES_BASE", "https://apihub.agnes-ai.com/v1")
 TEXT_MODEL = os.environ.get("SOCIOV1_TEXT_MODEL", "agnes-3.0-flash")
 TEXT_MODEL_FALLBACK = os.environ.get("SOCIOV1_TEXT_MODEL_FALLBACK", "agnes-2.5-flash")
+IMAGE_MODEL = os.environ.get("SOCIOV1_IMAGE_MODEL", "agnes-image-2.5-flash")
+MEDIA_DIR = Path(os.environ.get("SOCIOV1_MEDIA", str(BASE_DIR / "media")))
+MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+
+MIN_WORDS = 350
+RESEARCH_QUERIES = 6
+RESEARCH_TIMEOUT = 25.0
+REFUSAL_MARKERS = ["je ne peux pas", "impossible de produire", "impossible de générer",
+                   "aucun texte", "en tant qu'ia", "en tant qu'assistant"]
 
 RPM_WINDOW_SECONDS = 60.0
 DEFAULT_RPM_PER_KEY = 10

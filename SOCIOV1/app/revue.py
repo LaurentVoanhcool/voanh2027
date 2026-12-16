@@ -1,4 +1,4 @@
-"""Assemblage du numéro de revue par l'ÉDITEUR EN CHEF."""
+"""Assemblage du numéro de revue : ÉDITEUR EN CHEF + mise en page magazine."""
 from __future__ import annotations
 
 import json
@@ -7,9 +7,11 @@ from . import agents, config
 from .db import db, log_event
 
 
-def _sections(campaign_id: int) -> dict[str, list[dict]]:
+def _sections(campaign_id: int, full: bool = False) -> dict[str, list[dict]]:
+    sel = "t.content" if full else "t.summary"
     rows = db().execute(
-        "SELECT o.n, o.title, o.section_type, t.summary, t.expert, t.score"
+        f"SELECT o.n, o.title, o.section_type, {sel} AS body, t.summary,"
+        " t.expert, t.score, t.flagged"
         " FROM outline o JOIN texts t ON t.campaign_id = o.campaign_id AND t.n = o.n"
         " WHERE o.campaign_id = ? AND t.status IN ('validated','flagged_review')"
         " ORDER BY o.n", (campaign_id,)).fetchall()
@@ -32,19 +34,21 @@ async def build(campaign_id: int, llm) -> None:
         f"- {stype} : {len(items)} articles (n° {', '.join(str(i['n']) for i in items[:8])}...)"
         for stype, items in sections.items())
     section_keys = list(sections)[:4] or config.SECTION_TYPES[:2]
+    variables = dict(db().execute(
+        "SELECT name, value FROM variables WHERE campaign_id = ?",
+        (campaign_id,)).fetchall())
     raw = await llm(campaign_id, "ÉDITEUR EN CHEF", [
         {"role": "system", "content": agents.EDITEUR.format(
             question=camp["question"], done=done, sections=section_summary,
+            format_livre=variables.get("format_livre", "Dossier de revue"),
+            research=(camp.get("research") or "")[:3000],
             section_1=section_keys[0], section_2=section_keys[1])}],
-        max_tokens=1500, temperature=0.7)
+        max_tokens=1800, temperature=0.7)
     from .dispatcher import extract_json
     data = extract_json(raw) or {}
     if not isinstance(data, dict):
         data = {}
 
-    variables = dict(db().execute(
-        "SELECT name, value FROM variables WHERE campaign_id = ?",
-        (campaign_id,)).fetchall())
     if variables.get("titre_choice") and "proposé par l'éditeur" not in variables["titre_choice"]:
         data["titre_revue"] = f"{variables['titre_choice']} — {data.get('titre_revue', '')}"
 
@@ -53,6 +57,7 @@ async def build(campaign_id: int, llm) -> None:
         " phase = 'terminée', finished_at = datetime('now') WHERE id = ?",
         (str(data.get("titre_revue", "Numéro SOCIOV1"))[:200],
          json.dumps({"edito": data.get("edito", ""),
+                     "une": data.get("une", ""),
                      "intros": data.get("sections_intro", {})},
                     ensure_ascii=False),
          campaign_id))
@@ -62,15 +67,19 @@ async def build(campaign_id: int, llm) -> None:
 
 
 def view(campaign_id: int) -> dict | None:
-    camp = db().execute("SELECT * FROM campaigns WHERE id = ?",
-                        (campaign_id,)).fetchone()
-    if not camp:
+    camp_row = db().execute("SELECT * FROM campaigns WHERE id = ?",
+                            (campaign_id,)).fetchone()
+    if not camp_row:
         return None
-    sections = _sections(campaign_id)
+    camp = dict(camp_row)
+    sections = _sections(campaign_id, full=True)
     try:
         edito_data = json.loads(camp["edito"] or "{}")
     except Exception:  # noqa: BLE001
         edito_data = {}
-    return {"camp": dict(camp), "sections": sections,
+    from . import images
+    return {"camp": camp, "sections": sections,
             "edito": edito_data.get("edito", ""),
-            "intros": edito_data.get("intros", {})}
+            "une": edito_data.get("une", ""),
+            "intros": edito_data.get("intros", {}),
+            "imgs": images.for_campaign(campaign_id)}

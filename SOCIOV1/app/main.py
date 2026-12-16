@@ -8,13 +8,14 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import agents, config, engine, revue
+from . import agents, config, engine, images, revue
 from .db import db, log_event
 from .dispatcher import dispatcher
 
 app = FastAPI(title="SOCIOV1 V2")
 templates = Jinja2Templates(directory=str(config.BASE_DIR / "templates"))
 app.mount("/static", StaticFiles(directory=str(config.BASE_DIR / "static")), name="static")
+app.mount("/media", StaticFiles(directory=str(config.MEDIA_DIR)), name="media")
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -80,7 +81,8 @@ async def answer_qcm(campaign_id: int, request: Request):
         engine._save_vars(campaign_id, {
             "angle_dominant": answers[0] if len(answers) > 0 else "",
             "public_cible": answers[1] if len(answers) > 1 else "",
-            "ton_revue": answers[2] if len(answers) > 2 else ""},
+            "ton_revue": answers[2] if len(answers) > 2 else "",
+            "format_livre": answers[3] if len(answers) > 3 else "Dossier de revue"},
             "UTILISATEUR")
         engine._phase(campaign_id, "planification")
     elif phase == "qcm2":
@@ -94,7 +96,7 @@ async def answer_qcm(campaign_id: int, request: Request):
             "titre_choice": answers[0] if answers else "",
             "rubrique_ouverture": answers[1] if len(answers) > 1 else ""},
             "UTILISATEUR")
-        engine._phase(campaign_id, "assemblage")
+        engine._phase(campaign_id, "illustration")
 
     db().execute("UPDATE campaigns SET status = 'queued' WHERE id = ?",
                  (campaign_id,))
@@ -203,18 +205,23 @@ async def export_md(campaign_id: int):
              "Revue de chercheurs produite par le comité SOCIOV1.", ""]
     if camp["edito"]:
         try:
-            lines += ["## Édito", "", json.loads(camp["edito"]).get("edito", ""), ""]
+            ed = json.loads(camp["edito"])
+            if ed.get("une"):
+                lines += [f"> {ed['une']}", ""]
+            lines += ["## Édito", "", ed.get("edito", ""), ""]
         except Exception:  # noqa: BLE001
             pass
-    for stype, items in revue._sections(campaign_id).items():
+    imgs = images.for_campaign(campaign_id)
+    if imgs.get("couverture"):
+        lines += [f"![Couverture](/media/{imgs['couverture']})", ""]
+    for stype, items in revue._sections(campaign_id, full=True).items():
         lines += ["", f"## Rubrique : {stype}", ""]
+        if imgs.get(stype):
+            lines += [f"![{stype}](/media/{imgs[stype]})", ""]
         for item in items:
-            text = db().execute(
-                "SELECT content FROM texts WHERE campaign_id = ? AND n = ?",
-                (campaign_id, item["n"])).fetchone()
             lines += [f"### {item['n']}. {item['title']}",
                       f"*{item['expert']} — {item['score']}/10*", "",
-                      (text["content"] if text else ""), ""]
+                      (item["body"] or ""), ""]
     return "\n".join(lines)
 
 
@@ -224,28 +231,40 @@ async def export_html(campaign_id: int):
     if not data:
         return PlainTextResponse("introuvable", status_code=404)
     camp, sections = data["camp"], data["sections"]
+    imgs = data["imgs"]
     parts = [f"<h1>{camp['titre_revue'] or 'SOCIOV1'}</h1>",
              f"<p class=chapo>{camp['question']}</p>"]
+    if imgs.get("couverture"):
+        parts.append(f"<img class=cover src=/media/{imgs['couverture']} alt=couverture>")
+    if data.get("une"):
+        parts.append(f"<p class=une>{data['une']}</p>")
     if data["edito"]:
         parts.append(f"<section class=edito><h2>Édito</h2><p>{data['edito']}</p></section>")
     for stype, items in sections.items():
         intro = data["intros"].get(stype, "")
         parts.append(f"<section><h2>{stype}</h2>")
+        if imgs.get(stype):
+            parts.append(f"<img class=rubrique-img src=/media/{imgs[stype]} alt={stype}>")
         if intro:
             parts.append(f"<p class=chapo>{intro}</p>")
         for item in items:
-            text = db().execute(
-                "SELECT content FROM texts WHERE campaign_id = ? AND n = ?",
-                (campaign_id, item["n"])).fetchone()
+            paras = (item["body"] or "").split("\n\n")
+            body = "".join(f"<p>{p}</p>" for p in paras)
             parts.append(f"<article><h3>{item['n']}. {item['title']}</h3>"
                          f"<p class=meta>{item['expert']} — {item['score']}/10</p>"
-                         f"<p>{text['content'] if text else ''}</p></article>")
+                         f"{body}</article>")
         parts.append("</section>")
     style = ("body{font-family:Georgia,serif;max-width:860px;margin:2rem auto;"
              "line-height:1.65;color:#111}h1,h2,h3{color:#0a5c5c}.chapo{font-style:"
-             "italic;color:#444}.meta{color:#777;font-size:.85em}.edito{border-left:"
+             "italic;color:#444}.meta{color:#777;font-size:.85em}.une{border-left:"
+             "3px solid #0a5c5c;padding-left:1rem;font-size:1.05em}.edito{border-left:"
              "3px solid #0a5c5c;padding-left:1rem}article{border-top:1px solid #ccc;"
-             "padding-top:.8rem;margin-top:1rem}")
+             "padding-top:.8rem;margin-top:1rem}article p{text-align:justify}"
+             ".lead::first-letter{font-size:2.4em;float:left;line-height:.85;"
+             "padding-right:.08em;color:#0a5c5c;font-weight:700}"
+             "img.cover{width:100%;max-height:340px;object-fit:cover}"
+             "img.rubrique-img{width:180px;float:right;margin:0 0 .6rem .8rem;"
+             "border:1px solid #ccc}")
     html = (f"<!doctype html><html lang=fr><head><meta charset=utf-8>"
             f"<title>{camp['titre_revue'] or 'SOCIOV1'}</title>"
             f"<style>{style}</style></head><body>{''.join(parts)}</body></html>")
