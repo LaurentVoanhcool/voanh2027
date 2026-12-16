@@ -8,6 +8,19 @@ individuel**.
 
 Accès : lancez VOANH 2027 puis ouvrez `/socio/` (ou le lien **SOCIO** de la nav).
 
+## Installation (Windows)
+
+Double-cliquez **`SOCIO/socio.bat`** : il rapatrie le projet complet si absent,
+installe Python si nécessaire (winget ou installeur officiel), crée le venv,
+installe les dépendances, initialise la base SQLite + le compte admin, lance le
+serveur (port **8002**) et ouvre le navigateur directement sur
+`http://localhost:8002/socio/`.
+
+Après le premier lancement : collez vos clés Agnes AI dans
+**Dashboard → Mes clés API** (ou à l'inscription), réglez le RPM de chaque clé
+dans le panneau de gauche du centre, puis écrivez un sujet précis et lancez la
+mission.
+
 ## Le workflow (issues des patterns du repo)
 
 | Phase | Ce qui se passe |
@@ -56,6 +69,9 @@ continuation automatique du dispatcher restent actives.
 
 ## Fichiers
 
+- `socio.bat` — installeur complet Windows (Python, venv, dépendances, base,
+  admin, serveur port 8002, navigateur sur `/socio/`).
+- `requirements.txt` — dépendances du centre (identiques au projet racine).
 - `engine.py` — mission runner : phases, agents, pipeline par texte, cohérence.
 - `keys.py` — gouverneur RPM individuel par clé.
 - `routes.py` — sous-app FastAPI montée sur `/socio` (page, API JSON, SSE).
