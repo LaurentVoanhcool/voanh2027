@@ -117,10 +117,24 @@ def _phase(campaign_id: int, phase: str) -> None:
 
 async def _llm(campaign_id: int, agent: str, messages: list[dict],
                max_tokens: int = 2000, key=None, temperature: float = 0.8) -> str:
-    text, _ = await dispatcher.call(messages, max_tokens=max_tokens,
-                                    temperature=temperature, key=key)
-    log_event(campaign_id, agent, (text[:120] + "…") if len(text) > 120 else text)
-    return text
+    """Appel qui ne lâche jamais sur une panne transitoire : le dispatcher
+    cascade déjà sur toutes les clés × CALL_ROUNDS ; on re-multiplie ici."""
+    last: Exception | None = None
+    for attempt in range(config.LLM_RETRIES):
+        try:
+            text, _ = await dispatcher.call(messages, max_tokens=max_tokens,
+                                            temperature=temperature, key=key)
+            log_event(campaign_id, agent, (text[:120] + "…") if len(text) > 120 else text)
+            return text
+        except RuntimeError as exc:
+            if "Aucune clé API configurée" in str(exc):
+                raise
+            last = exc
+            log_event(campaign_id, agent,
+                      f"appel raté ({str(exc)[:140]}) — réessai"
+                      f" {attempt + 1}/{config.LLM_RETRIES}", "warn")
+            await asyncio.sleep(config.RETRY_DELAY * (attempt + 1))
+    raise last or RuntimeError("appel LLM impossible")
 
 
 def _ask_qcm(campaign_id: int, phase: str) -> None:
@@ -132,6 +146,7 @@ def _ask_qcm(campaign_id: int, phase: str) -> None:
             (campaign_id, phase, idx, question, json.dumps(options, ensure_ascii=False)))
     conn.commit()
     _set(campaign_id, status="qcm")
+    RESUMES.pop(campaign_id, None)
     log_event(campaign_id, "DISPATCHEUR",
               "Pause : QCM soumis à l'utilisateur pour affiner le résultat")
 
@@ -482,22 +497,41 @@ async def _produce(campaign_id: int) -> None:
     if not keys:
         raise RuntimeError("Aucune clé API active : ajoute des clés dans l'Admin")
     sigs: dict[int, list[int]] = {}
-    tasks = [asyncio.create_task(_expert_loop(
-        campaign_id, camp["words"], i, keys[i % len(keys)], sigs))
-        for i in range(min(10, len(keys)))]
-    last_accel = 0
-    while any(not t.done() for t in tasks):
-        await asyncio.sleep(5)
-        if not any(not t.done() for t in tasks):
+
+    async def pool() -> None:
+        keys_now = await dispatcher.refresh()
+        tasks = [asyncio.create_task(_expert_loop(
+            campaign_id, camp["words"], i, keys_now[i % len(keys_now)], sigs))
+            for i in range(min(10, len(keys_now)))]
+        last_accel = 0
+        while any(not t.done() for t in tasks):
+            await asyncio.sleep(5)
+            if not any(not t.done() for t in tasks):
+                break
+            done = db().execute(
+                "SELECT COUNT(*) FROM texts WHERE campaign_id = ? AND status IN"
+                " ('validated','flagged_review')", (campaign_id,)).fetchone()[0]
+            if done - last_accel >= 50 and done < camp["target"]:
+                last_accel = done
+                await _accelerate(campaign_id, camp, done)
+        for t in tasks:
+            t.cancel()
+
+    await pool()
+    for rescue in range(2):
+        errors = db().execute(
+            "SELECT COUNT(*) FROM texts WHERE campaign_id = ? AND status = 'error'",
+            (campaign_id,)).fetchone()[0]
+        if not errors:
             break
-        done = db().execute(
-            "SELECT COUNT(*) FROM texts WHERE campaign_id = ? AND status IN"
-            " ('validated','flagged_review')", (campaign_id,)).fetchone()[0]
-        if done - last_accel >= 50 and done < camp["target"]:
-            last_accel = done
-            await _accelerate(campaign_id, camp, done)
-    for t in tasks:
-        t.cancel()
+        log_event(campaign_id, "DISPATCHEUR",
+                  f"Rattrapage : {errors} texte(s) en erreur relancés"
+                  f" (passe {rescue + 1}/2)", "warn")
+        db().execute("UPDATE texts SET status = 'pending', note = ''"
+                     " WHERE campaign_id = ? AND status = 'error'", (campaign_id,))
+        db().commit()
+        await asyncio.sleep(5)
+        await pool()
 
 
 async def _accelerate(campaign_id: int, camp: dict, done: int) -> None:
@@ -591,7 +625,33 @@ async def _audit(campaign_id: int) -> None:
               " angle(s) non couvert(s)")
 
 
+RESUMES: dict[int, int] = {}
+
+
 async def _run(campaign_id: int) -> None:
+    """Jamais d'arrêt sur panne : jusqu'à 3 reprises automatiques de la phase
+    en cours avant d'abandonner avec un statut d'erreur explicite."""
+    try:
+        await _run_impl(campaign_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        n = RESUMES.get(campaign_id, 0)
+        if n < 3:
+            RESUMES[campaign_id] = n + 1
+            log_event(campaign_id, "DISPATCHEUR",
+                      f"Panne : {str(exc)[:200]} — reprise automatique"
+                      f" ({n + 1}/3)", "warn")
+            await asyncio.sleep(config.CALL_ROUND_DELAY)
+            await _run(campaign_id)
+        else:
+            RESUMES.pop(campaign_id, None)
+            log_event(campaign_id, "DISPATCHEUR",
+                      f"Campagne arrêtée après {n} reprises : {exc}", "error")
+            _set(campaign_id, status="error", phase=f"erreur : {exc}")
+
+
+async def _run_impl(campaign_id: int) -> None:
     _set(campaign_id, status="running")
     try:
         camp = _camp(campaign_id)
@@ -635,12 +695,10 @@ async def _run(campaign_id: int) -> None:
         if phase in ("illustration", "assemblage"):
             from . import revue
             await revue.build(campaign_id, _llm)
+            RESUMES.pop(campaign_id, None)
             return
     except asyncio.CancelledError:
         raise
-    except Exception as exc:  # noqa: BLE001
-        log_event(campaign_id, "DISPATCHEUR", f"Campagne arrêtée : {exc}", "error")
-        _set(campaign_id, status="error", phase=f"erreur : {exc}")
 
 
 def start(campaign_id: int) -> bool:
