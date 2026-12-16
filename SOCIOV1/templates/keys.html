@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}SOCIOV1 — Admin clés API{% endblock %}
+{% block content %}
+<h1>Clés API Agnes AI</h1>
+<p class="hint">Chaque clé = un ouvrier. RPM individuel respecté strictement
+(fenêtre glissante 60 s), 1 requête simultanée par clé, circuit breaker sur échecs répétés.</p>
+<form method="post" action="/keys/add" class="key-form">
+  <input type="text" name="label" placeholder="Étiquette (ex. clé 1)">
+  <input type="text" name="api_key" required placeholder="Clé API (sk-…)">
+  <input type="number" name="rpm_limit" value="10" min="1" max="60" title="RPM max de cette clé">
+  <button type="submit">Ajouter</button>
+</form>
+<table class="keys-table">
+  <tr><th>#</th><th>Étiquette</th><th>Clé</th><th>RPM</th><th>OK</th><th>Échecs</th><th>État</th><th></th></tr>
+  {% for k in keys %}
+  <tr>
+    <td>{{ k.id }}</td>
+    <td>{{ k.label }}</td>
+    <td class="mono">{{ k.api_key[:6] }}…{{ k.api_key[-4:] }}</td>
+    <td>{{ k.rpm_limit }}</td>
+    <td>{{ k.ok }}</td>
+    <td>{{ k.fails }}</td>
+    <td>{% if k.active %}<span class="pill status-done">active</span>{% else %}<span class="pill status-cancelled">inactive</span>{% endif %}</td>
+    <td class="actions">
+      <form method="post" action="/keys/{{ k.id }}/toggle"><button>{{ 'Désactiver' if k.active else 'Activer' }}</button></form>
+      <form method="post" action="/keys/{{ k.id }}/delete"><button class="danger">Suppr.</button></form>
+    </td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" class="empty">Aucune clé. Ajoute tes 10 clés Agnes AI.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
