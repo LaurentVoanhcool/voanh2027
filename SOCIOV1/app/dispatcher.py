@@ -85,33 +85,39 @@ class Dispatcher:
 
     async def call(self, messages: list[dict], max_tokens: int = 1600,
                    temperature: float = 0.85, key: KeyState | None = None) -> tuple[str, KeyState]:
-        """Appel LLM avec bascule automatique : la clé demandée (ou la moins
-        chargée) d'abord, puis toutes les autres clés disponibles en secours."""
-        states = await self.refresh()
-        now = time.time()
-        if key is not None:
-            order = [s for s in states if s.key_id == key.key_id]
-            order += [s for s in states
-                      if s.key_id != key.key_id and s.available(now)]
-        else:
-            order = [s for s in states if s.available(now)]
-        if not order:
-            raise RuntimeError("Aucune clé API disponible")
-        order.sort(key=lambda s: (s.key_id != (key.key_id if key else -1),
-                                  s.in_flight, s.rpm_used(now), s.fail_streak))
+        """Appel LLM qui n'abandonne jamais sur une panne de clé : la clé
+        demandée (ou la moins chargée) d'abord, puis toutes les autres, puis
+        de nouveaux rounds sur tout le pool — config.CALL_ROUNDS fois."""
         last_error: Exception | None = None
-        for i, k in enumerate(order):
-            try:
-                async with k.lock:
-                    k.in_flight += 1
-                    try:
-                        return await self._execute(k, messages, max_tokens, temperature)
-                    finally:
-                        k.in_flight -= 1
-            except Exception as exc:  # noqa: BLE001 — la clé suivante prend le relais
-                last_error = exc
-                if i < len(order) - 1:
-                    continue
+        for round_i in range(config.CALL_ROUNDS):
+            if round_i:
+                await asyncio.sleep(config.CALL_ROUND_DELAY)
+            states = await self.refresh()
+            if not states:
+                raise RuntimeError("Aucune clé API configurée")
+            now = time.time()
+            if key is not None:
+                order = [s for s in states if s.key_id == key.key_id]
+                order += [s for s in states
+                          if s.key_id != key.key_id and s.available(now)]
+            else:
+                order = [s for s in states if s.available(now)]
+            if not order:
+                last_error = RuntimeError(
+                    "Toutes les clés sont en quarantine/rate limit")
+                continue
+            order.sort(key=lambda s: (s.key_id != (key.key_id if key else -1),
+                                      s.in_flight, s.rpm_used(now), s.fail_streak))
+            for k in order:
+                try:
+                    async with k.lock:
+                        k.in_flight += 1
+                        try:
+                            return await self._execute(k, messages, max_tokens, temperature)
+                        finally:
+                            k.in_flight -= 1
+                except Exception as exc:  # noqa: BLE001 — la clé suivante prend le relais
+                    last_error = exc
         raise last_error or RuntimeError("Aucune clé API disponible")
 
     async def _execute(self, key: KeyState, messages: list[dict],
