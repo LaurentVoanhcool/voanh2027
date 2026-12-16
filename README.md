@@ -16,14 +16,15 @@ HTML/JS sans Python**.
 1. [Les deux applications du repo](#1-les-deux-applications-du-repo)
 2. [Installation & lancement](#2-installation--lancement)
 3. [Architecture générale](#3-architecture-générale)
-4. [Détail de chaque dossier et fichier](#4-détail-de-chaque-dossier-et-fichier)
-5. [Base de données (schéma SQLite)](#5-base-de-données-schéma-sqlite)
-6. [API HTTP (routes)](#6-api-http-routes)
-7. [Configuration (table settings)](#7-configuration-table-settings)
-8. [Protocole Agnes AI](#8-protocole-agnes-ai)
-9. [Sécurité](#9-sécurité)
-10. [20 idées pour améliorer](#10-20-idées-pour-améliorer)
-11. [20 plus grands défauts et comment les réparer](#11-20-plus-grands-défauts-et-comment-les-réparer)
+4. [Workflows IA multi-agents et presets](#4-workflows-ia-multi-agents-et-presets)
+6. [Détail de chaque dossier et fichier](#5-détail-de-chaque-dossier-et-fichier)
+6. [Base de données (schéma SQLite)](#5-base-de-données-schéma-sqlite)
+7. [API HTTP (routes)](#6-api-http-routes)
+8. [Configuration (table settings)](#7-configuration-table-settings)
+9. [Protocole Agnes AI](#8-protocole-agnes-ai)
+10. [Sécurité](#9-sécurité)
+11. [20 idées pour améliorer](#10-20-idées-pour-améliorer)
+12. [20 plus grands défauts et comment les réparer](#11-20-plus-grands-défauts-et-comment-les-réparer)
 
 ---
 
@@ -111,7 +112,116 @@ programmé → JSON renvoyé au HUD qui fait le rendu avec effet typewriter.
 
 ---
 
-## 4. Détail de chaque dossier et fichier
+## 4. Workflows IA multi-agents et presets
+
+### 4.1 Les 6 patterns natifs (`app/agents.py`)
+
+Sélectionnables dans le chat (sélecteur de pattern, ou via un preset). Chaque pattern
+orchestre les agents actifs de l'utilisateur (`agents` table) autour d'une tâche :
+
+| Pattern | Fonctionnement | Agents impliqués |
+|---|---|---|
+| `single` | Un seul appel : l'agent 1ᵉʳ (ou « VOANH ») répond directement. | 1 |
+| `debate` | Chaque persona (≤ 4) argumente à tour de rôle **en construisant sur les arguments précédents** (120 mots max), puis une synthèse finale retient le meilleur. | 2–4 + Synthèse |
+| `pipeline` | Sortie de chaque étape = entrée de la suivante : Rédacteur → Critique → Correcteur (ou les 3 premiers agents de l'utilisateur). | 3 en série |
+| `jury` | N brouillons **en parallèle** (≤ 4), puis un « président du jury » compare, note et fusionne la meilleure réponse. | 3–4 + Jury |
+| `parallel` | Jusqu'à 6 ouvriers répondent **en même temps** au même prompt (assembly `asyncio.gather`), erreurs isolées par agent. | ≤ 6 |
+| `voanh` | Le pipeline complet des sources ArtForge, ci-dessous. | 7 rôles |
+
+#### Le pipeline VOANH (`pattern=voanh`)
+
+Issu des sources PHP ArtForge (indexV2) — c'est le pattern le plus coûteux et le plus
+puissant : chaque bloc passe par 4 rôles et une note de qualité.
+
+```
+TÂCHE UTILISATEUR
+ └─► PLANIFICATEUR ── découpe la tâche en blocs JSON numérotés et indépendants (≤ 8)
+       └─► pour CHAQUE bloc :
+             ├─ OUVRIERS en parallèle : Analyste · Rédacteur · Critique · Synthétiseur
+             │    (≤ max_workers, sortie ≤ block_size caractères)
+             ├─ SYNTHÉTISEUR ── fusionne les versions ouvrières en un texte optimal
+             └─ VÉRIFICATEUR ── note 0–10 (format strict « SCORE: n / COMMENTAIRE: … »)
+ └─► assemblage des blocs (tri par id)
+       └─► ACCÉLÉRATEUR × hyper_boost_passes ── densité, style, précision, sans perte
+ └─► réponse finale + score moyen (avg_score) affiché dans le HUD
+```
+
+Paramètres pilotables (Admin → settings) : `max_workers` (5), `block_size` (1500),
+`hyper_boost_passes` (2), `score_threshold` (7).
+
+### 4.2 Presets « agent » — 16 frameworks réimplémentés
+
+Seedés dans la table `presets` (`app/presets_seed.json`) et sélectionnables dans le
+chat. Chaque preset **réimplémente l'esprit** d'un framework connu avec les patterns
+natifs ci-dessus (aucune dépendance externe) :
+
+| Preset | Inspiré de | Pattern mappé | Idée |
+|---|---|---|---|
+| `langgraph` | LangChain — LangGraph | `pipeline` | Workflows en graphes dirigés, contrôle fin des états (nœuds/arêtes, checkpoints). |
+| `autogen` | Microsoft — AutoGen | `debate` | Agents qui se parlent en groupes, décisions collectives. |
+| `crewai` | CrewAI | `pipeline` | Crews avec rôles, objectifs et tâches séquencées. |
+| `openai-agents` | OpenAI Agents SDK | `pipeline` | Transferts de contrôle (handoffs) et gardes-fous. |
+| `smolagents` | HuggingFace — smolagents | `single` | Agents minimalistes qui agissent en écrivant du code. |
+| `agentscope` | ModelScope — AgentScope | `parallel` | Pipelines par messages distribués, tolérants aux pannes. |
+| `agno` | Agno | `single` | Agents rapides avec outils et mémoire. |
+| `pydantic-ai` | Pydantic AI | `single` | Réponses structurées et typées, validées. |
+| `metagpt` | MetaGPT | `voanh` | « Société logicielle » : PM, architecte, ingénieurs (SOP complètes). |
+| `dify` | Dify | `pipeline` | Chaînes d'agents configurables en visuel. |
+| `deerflow` *expérimental* | ByteDance — DeerFlow | `voanh` | Recherche approfondie multi-agents. |
+| `a2a` *expérimental* | Google — protocole A2A | `parallel` | Agent-to-Agent, interopérabilité ouverte. |
+| `mcp` *expérimental* | Model Context Protocol | `single` | Outils standardisés exposés au modèle. |
+| `superagi` *expérimental* | SuperAGI | `voanh` | Agents autonomes avec boucles d'outils. |
+| `owl` *expérimental* | CAMEL-AI — OWL | `jury` | Optimized Workforce Learning, équipes multi-agents. |
+| `voanh` | Sources ArtForge | `voanh` | Le pipeline VOANH lui-même (§4.1). |
+
+### 4.3 Presets « memory » — 10 architectures de mémoire
+
+Ces presets configurent la mémoire du tiroir (`app/memory.py`) : `summary_every`
+mappe sur la fréquence du **résumé glissant** (`maybe_summarize`), `lessons` active
+l'**extraction de leçons** réinjectées dans les prompts (`extract_lessons`) :
+
+| Preset | Inspiré de | Réglage | Idée |
+|---|---|---|---|
+| `letta` | Letta / MemGPT | résumé ×10 + leçons | Mémoire hiérarchique que l'agent édite lui-même. |
+| `mem0` | Mem0 | leçons | Extraction de faits mémorables. |
+| `techniques` | NirDiamant — Agent Memory Techniques | résumé ×12 | Catalogue de 30 patterns mémoire. |
+| `graphiti` | Zep — Graphiti | leçons | Mémoire en graphe avec validité temporelle. |
+| `cognee` | Cognee | résumé ×15 | Graphes de connaissances sémantiques (ECL). |
+| `memos` | MemOS | résumé ×10 + leçons | Mémoire gérée comme un système d'exploitation. |
+| `amem` | A-Mem | leçons | Notes zonales, mémoire autonome évolutive. |
+| `awesome-agent-memory` | TeleAI-UAGI — Awesome Agent Memory | — | Panorama des architectures mémoire. |
+| `awesome-memory-c3i` | Tsinghua C3I | — | Mémoires pour agents LLM (sélection académique). |
+| `langchain-memory` | LangChain / LlamaIndex | résumé ×8 | Buffers, résumés, entités. |
+
+### 4.4 Presets « tool » — 5 outils métier (sources ArtForge)
+
+Appliqués depuis le sélecteur « Outil… » du chat ; deux mécanismes
+(`app/main.py` → `POST /api/chat`) :
+
+- **`mode: storyboard`** — l'IA décline la scène en N plans, puis chaque plan devient
+  un prompt image généré **en parallèle** (`dispatcher.parallel_images`, format 9:16).
+- **`prefix`** — le message est automatiquement préfixé par un rôle/structure imposé.
+
+| Preset | Mécanisme | Effet |
+|---|---|---|
+| `storyboard_tiktok` | storyboard, 6 plans | Gros plan, portrait, plan américain, contre-champ, ajout d'une personne, objet → 6 images parallèles. |
+| `tiktok_critique` | prefix | Analyste TikTok « impitoyable » : Hook (3 s), Rétention, CTA, Itération — factuel et chiffré. |
+| `infographie_916` | prefix + `1024x1792` | Infographie éditoriale verticale 9:16, flat design. |
+| `prompt_engineer` | prefix | Réécrit la demande en prompt image anglais optimal — ordre Agnes : Subject → Scene → Style → Lighting → Composition → Quality (100–140 mots). |
+| `post_mortem` | prefix | Consultant growth : 3 points qui ont marché (chiffrés), 3 ratés, plan d'action en 5 actions. |
+
+### 4.5 Créer ses propres agents
+
+Trois voies, toutes accessibles depuis le HUD :
+
+1. **Manuel** — colonne gauche du chat : nom, rôle (`master`/`worker`/`critic`),
+   persona, modèle optionnel, tiroir rattaché.
+2. **Par l'IA** — bouton « proposer des agents » : décris le besoin, l'IA conçoit une
+   escadrille de 2 à 4 agents en JSON et les crée (`agents.propose_agents`).
+3. **À l'onboarding** — l'IA crée d'office 2 à 4 agents adaptés à ton activité
+   (§2, étape 3).
+
+## 5. Détail de chaque dossier et fichier
 
 ### Racine
 
@@ -129,7 +239,7 @@ programmé → JSON renvoyé au HUD qui fait le rendu avec effet typewriter.
 |---|---|---|
 | `app/__init__.py` | 0 | Marque le package `app` (PYTHONPATH est réglé par le `.bat`). |
 | `app/config.py` | 76 | Configuration centrale : chemins (`data/`, `media/`, `logs/`), URLs et modèles Agnes (texte `agnes-3.0-flash` → fallback `agnes-2.5-flash` ; image `agnes-image-2.5-flash` → fallbacks 2.1/2.0), constantes du dispatcher (10 clés max conseillées, 1 requête parallèle par clé, 10 tentatives, quarantaine après 5 échecs, timeouts 90 s/180 s, fenêtre RPM 60 s) et `DEFAULT_SETTINGS` (16 paramètres éditables dans l'Admin). Fonctions `get_setting` / `get_int_setting`. |
-| `app/db.py` | 219 | SQLite en WAL, une connexion par thread (`threading.local`). Schéma complet (16 tables, voir §5), migrations légères (colonnes ajoutées par `ALTER TABLE` si absentes), seed des styles et presets depuis les fichiers JSON. |
+| `app/db.py` | 219 | SQLite en WAL, une connexion par thread (`threading.local`). Schéma complet (16 tables, voir §6), migrations légères (colonnes ajoutées par `ALTER TABLE` si absentes), seed des styles et presets depuis les fichiers JSON. |
 | `app/security.py` | 68 | Hachage PBKDF2-SHA256 (200 000 itérations, sel 16 octets), vérification à comparaison constante, sessions en table (token `secrets.token_urlsafe(32)` dans un cookie `httponly`, `samesite=lax`), helpers `current_user` / `require_user` / `require_admin` (rôle `admin` = 1ᵉʳ compte inscrit). |
 | `app/dispatcher.py` | 280 | **Le cœur.** `Dispatcher` : état par clé (`KeyState` : charge `in_flight`, fenêtre RPM, série d'échecs, quarantaine). Sélection des candidats par tri (charge, requêtes fenêtre 60 s, échecs), exécution httpx async avec retry 429/5xx et failover sur toutes les clés, circuit breaker (5 échecs → quarantaine 5 min), journalisation dans `request_log` + `key_stats`. `chat()` gère la **continuation automatique** (jusqu'à 3 relances quand `finish_reason=length`). `image()` tente les modèles en fallback. `parallel_images()` lance les prompts en vagues (sémaphore = nombre de clés). Clés privées (par utilisateur) + clés partagées (`user_id NULL`, ajoutées par l'admin) : chaque requête n'utilise que les clés de l'utilisateur courant et les partagées. |
 | `app/agents.py` | 230 | Patterns multi-agents : `single`, `debate` (jusqu'à 4 personae + synthèse), `pipeline` (rédacteur→critique→correcteur), `jury` (brouillons parallèles + verdict), `parallel` (jusqu'à 6 ouvriers), et **pipeline VOANH** : PLANIFICATEUR (découpe en blocs JSON) → ouvriers parallèles par bloc (Analyste/Rédacteur/Critique/Synthétiseur) → SYNTHÉTISEUR → VÉRIFICATEUR (note 0–10) → ACCÉLÉRATEUR (`hyper_boost_passes` passes d'amélioration), score moyen renvoyé. Plus `propose_agents()` : l'IA conçoit une escadrille 2–4 agents en JSON et les crée. |
@@ -140,7 +250,7 @@ programmé → JSON renvoyé au HUD qui fait le rendu avec effet typewriter.
 | `app/seed_blocks.py` | 90 | 3 blocs de départ seedés pour chaque nouvel utilisateur : `landing_page_hero` (page d'accueil complète), `formulaire_contact`, `galerie_images`. |
 | `app/presets_seed.json` | — | **31 presets** seedés en base, 2 catégories : `agent` (15 frameworks réimplémentés : LangGraph, AutoGen, CrewAI, OpenAI Agents SDK, smolagents, AgentScope, Agno, Pydantic AI, MetaGPT, Dify + expérimentaux DeerFlow, A2A, MCP, SuperAGI, OWL, + `voanh`), `memory` (Letta/MemGPT, Mem0, Graphiti, Cognee, MemOS, A-Mem…), `tool` (storyboard_tiktok, tiktok_critique, infographie_916, prompt_engineer, post_mortem). |
 | `app/styles_seed.json` | — | **7 styles d'images** : Wes Anderson, Moebius, Akira, Schiele, Edward Hopper, Ghibli, Moebius désert. |
-| `app/main.py` | 1046 | Toute l'application FastAPI (voir §6) : pages HTML, auth + onboarding piloté par l'IA, chat + tiroirs + QCM + apprentissage, conscience humaine (tiroir auto-catalogué par l'IA), amélioration continue (propositions de l'IA validées par l'utilisateur), images (mono/bulk/re-prompt/galerie paginée), blocs (création/rendu/ remplissage IA), admin (clés partagées, paramètres, membres), stats, `/health`. Gestionnaire d'exception global qui renvoie du JSON lisible. |
+| `app/main.py` | 1046 | Toute l'application FastAPI (voir §7) : pages HTML, auth + onboarding piloté par l'IA, chat + tiroirs + QCM + apprentissage, conscience humaine (tiroir auto-catalogué par l'IA), amélioration continue (propositions de l'IA validées par l'utilisateur), images (mono/bulk/re-prompt/galerie paginée), blocs (création/rendu/ remplissage IA), admin (clés partagées, paramètres, membres), stats, `/health`. Gestionnaire d'exception global qui renvoie du JSON lisible. |
 
 ### `templates/` — les pages HUD (Jinja2)
 
@@ -184,7 +294,7 @@ programmé → JSON renvoyé au HUD qui fait le rendu avec effet typewriter.
 
 ---
 
-## 5. Base de données (schéma SQLite)
+## 6. Base de données (schéma SQLite)
 
 16 tables (`app/db.py`, WAL, clés étrangères actives) :
 
@@ -208,7 +318,7 @@ programmé → JSON renvoyé au HUD qui fait le rendu avec effet typewriter.
 
 ---
 
-## 6. API HTTP (routes)
+## 7. API HTTP (routes)
 
 **Pages** : `GET /` (login → onboarding → chat), `/dashboard`, `/images`, `/blocks`, `/admin`, `/health`.
 
@@ -228,7 +338,7 @@ programmé → JSON renvoyé au HUD qui fait le rendu avec effet typewriter.
 
 ---
 
-## 7. Configuration (table settings)
+## 8. Configuration (table settings)
 
 Éditables dans **Admin → Paramètres** (`app/config.py:DEFAULT_SETTINGS`) :
 
@@ -253,7 +363,7 @@ programmé → JSON renvoyé au HUD qui fait le rendu avec effet typewriter.
 
 ---
 
-## 8. Protocole Agnes AI
+## 9. Protocole Agnes AI
 
 Issu des sources ArtForge de Laurent Voanh — compatible OpenAI :
 
@@ -266,7 +376,7 @@ Issu des sources ArtForge de Laurent Voanh — compatible OpenAI :
 
 ---
 
-## 9. Sécurité
+## 10. Sécurité
 
 **En place** : PBKDF2-SHA256 (200 000 itérations) + comparaison constante, sessions
 cookie `httponly`/`samesite=lax`, rôles admin/utilisateur, isolation des requêtes par
@@ -274,12 +384,12 @@ utilisateur (tiroirs, agents, clés, images vérifiés par `user_id`), clés jam
 renvoyées par l'API (statistiques seulement), dispatcher n'utilise que les clés de
 l'utilisateur + les clés partagées, erreurs JSON sans stack trace.
 
-**Limites** : voir §11 (clés en clair, mot de passe admin par défaut, sessions sans
+**Limites** : voir §12 (clés en clair, mot de passe admin par défaut, sessions sans
 expiration, pas de CSRF/limiteur, statistiques globales visibles, etc.).
 
 ---
 
-## 10. 20 idées pour améliorer
+## 11. 20 idées pour améliorer
 
 1. **Streaming SSE du chat** — afficher la réponse token par token comme `genz-html/voanh-chat.html` le fait déjà ; gros gain de perception de vitesse.
 2. **Mémoire vectorielle (RAG)** — au-delà du résumé glissant : embeddings des messages dans SQLite (`sqlite-vec`) et recherche sémantique pour `build_context`.
@@ -302,7 +412,7 @@ expiration, pas de CSRF/limiteur, statistiques globales visibles, etc.).
 19. **Notifications** — événements longs (fin de bulk, quarantaine de clé, proposition d'amélioration) poussées via toast persistant ou webhook (ntfy/Discord).
 20. **Mode multi-utilisateur en ligne sécurisé** — HTTPS derrière un reverse proxy (Caddy), comptes email vérifiés, et le dashboard coûts/quotas (idée 11) : transformer l'app locale en petit service familial.
 
-## 11. 20 plus grands défauts et comment les réparer
+## 12. 20 plus grands défauts et comment les réparer
 
 1. **Clés API stockées en clair dans SQLite** (`api_keys.api_key`) — une copie du fichier `.db` = toutes les clés. *Réparer* : chiffrer avec `cryptography.Fernet` (clé maître dans un fichier local 0600 ou keyring OS), déchiffrer uniquement dans `dispatcher.refresh_keys()`.
 2. **Mot de passe admin par défaut `voanh2027`** (`bootstrap.py`) et **compte `laurent` codé en dur**. *Réparer* : générer un mot de passe aléatoire affiché une seule fois, refuser le premier login sans changement, et prendre le nom en argument.
