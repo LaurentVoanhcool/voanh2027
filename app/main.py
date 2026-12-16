@@ -18,6 +18,7 @@ from .db import db, init_db
 from .dispatcher import dispatcher, key_stats_snapshot
 from .memory import build_context, extract_lessons, maybe_summarize
 from .seed_blocks import seed_user_blocks
+import SOCIO.routes as socio_routes
 
 BASE = Path(__file__).resolve().parent.parent
 config.ensure_dirs()
@@ -26,6 +27,7 @@ templates = Jinja2Templates(directory=str(BASE / "templates"))
 app = FastAPI(title="VOANH 2027")
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 app.mount("/media", StaticFiles(directory=str(config.MEDIA_DIR)), name="media")
+app.mount("/socio", socio_routes.socio_app)
 
 
 @app.on_event("startup")

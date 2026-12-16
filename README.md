@@ -8,6 +8,15 @@ génération d'images en bulk avec styles, blocs templates à variables, dashboa
 
 Voir [docs/SPEC.md](docs/SPEC.md).
 
+## SOCIO — Centre de recherche multi-agents
+
+Monté sur `/socio/` : on écrit un sujet précis (climat, justice environnementale,
+actions urgentes) et le centre produit **200 textes en bulk** via un workflow
+multi-agents (Bureau → Programme → Production → Cohérence), chaque clé API
+respectant **son RPM individuel**. Vue live en AJAX/SSE : agents, textes, images,
+variables créées par l'IA, reprogrammation à chaud.
+Voir [SOCIO/README.md](SOCIO/README.md).
+
 ## Installation (Windows)
 
 Lancer `voanh2027.bat` : il installe Python si absent, crée le venv, installe les

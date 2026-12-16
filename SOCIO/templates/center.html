@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VOANH SOCIO — Centre de recherche</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="/static/css/hud.css">
+<link rel="stylesheet" href="/socio/static/socio.css">
+</head>
+<body>
+<div class="scanlines" aria-hidden="true"></div>
+
+<nav class="hud-nav">
+  <div class="nav-brand"><i class="ti ti-microscope"></i> SOCIO<span>2027</span></div>
+  <div class="nav-links">
+    <span class="socio-tag">CENTRE DE RECHERCHE · CLIMAT · JUSTICE · URGENCE</span>
+  </div>
+  <div class="nav-user">
+    <a href="/" class="btn ghost sm"><i class="ti ti-arrow-back"></i> VOANH</a>
+  </div>
+</nav>
+
+<main class="socio-main">
+
+  <section class="col col-left">
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-crosshair"></i> Nouvelle mission de recherche</div>
+      <form id="mission-form" class="hud-form">
+        <label>Sujet précis (le centre l'exploitera en 200 textes)
+          <textarea id="f-subject" rows="4" required minlength="5"
+            placeholder="Ex : La justice environnementale à Marseille : qui respire le air pollué, qui décide, et quelles actions urgentes forcer ?"></textarea>
+        </label>
+        <div class="row gap">
+          <label style="flex:1">Nombre de textes
+            <input type="number" id="f-total" value="200" min="20" max="400" step="10">
+          </label>
+          <label style="flex:1;flex-direction:row;align-items:center;gap:.5rem;margin-top:1.4rem">
+            <input type="checkbox" id="f-images" checked> Images d'axes en direct
+          </label>
+        </div>
+        <button type="submit" class="btn primary"><i class="ti ti-player-play"></i> Lancer la mission</button>
+        <div id="mission-err" class="err"></div>
+      </form>
+    </div>
+
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-key"></i> Clés API — RPM individuel</div>
+      <div id="keys-list" class="keys-list"><p class="muted small">Aucune clé active.</p></div>
+      <p class="muted small">Chaque clé a son propre RPM (réglable). Le gouverneur
+      bloque tout appel tant que la fenêtre glissante de 60 s de la clé n'a pas de libre.</p>
+    </div>
+
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-history"></i> Missions récentes</div>
+      <div id="missions-list" class="missions-list"></div>
+    </div>
+  </section>
+
+  <section class="col col-center">
+    <div class="hud-panel phase-panel">
+      <div class="panel-title"><i class="ti ti-topology-star"></i> Chaîne de production</div>
+      <div id="phases" class="phases">
+        <div class="phase" data-phase="bureau"><span>BUREAU</span><small>programme + débat + variables</small></div>
+        <div class="phase" data-phase="programme"><span>PROGRAMME</span><small>matrice des 200 textes</small></div>
+        <div class="phase" data-phase="production"><span>PRODUCTION</span><small>ouvriers en parallèle</small></div>
+        <div class="phase" data-phase="coherence"><span>COHÉRENCE</span><small>vérification globale</small></div>
+        <div class="phase" data-phase="termine"><span>TERMINÉ</span><small>corpus livré</small></div>
+      </div>
+      <div class="progress-wrap">
+        <div class="progress-bar"><div id="progress-fill"></div></div>
+        <div class="progress-meta">
+          <span><b id="st-done">0</b>/<b id="st-total">0</b> textes</span>
+          <span>score moyen <b id="st-score">—</b></span>
+          <span class="ok-c"><b id="st-repaired">0</b> réparés</span>
+          <span class="err"><b id="st-failed">0</b> échecs</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-users-group"></i> Les agents en direct</div>
+      <div id="roster" class="roster"></div>
+    </div>
+
+    <div class="hud-panel directive-panel">
+      <div class="panel-title"><i class="ti ti-broadcast"></i> Reprogrammation à chaud</div>
+      <p class="muted small">Injectez une directive : le bureau la diffuse et les
+      ouvriers l'appliquent dès le texte suivant. L'IA se programme par le haut.</p>
+      <form id="directive-form" class="row gap">
+        <input type="text" id="directive-input" placeholder="Ex : ajoute des données chiffrées sur les hôpitaux saturés" style="flex:1">
+        <button class="btn" type="submit"><i class="ti ti-send"></i></button>
+      </form>
+      <div id="directive-err" class="err"></div>
+    </div>
+
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-feeder"></i> Flux de production en direct
+        <button id="export-btn" class="btn ghost sm hidden" style="float:right"><i class="ti ti-download"></i> Exporter le corpus</button>
+      </div>
+      <div id="feed" class="feed">
+        <p class="muted small" id="feed-empty">Le flux s'anime dès le lancement de la mission.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="col col-right">
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-variable"></i> Variables créées par l'IA</div>
+      <p class="muted small">Le META-PROGRAMMEUR invente lui-même ses variables —
+      axes, angles, tons, figures d'ouverture — puis les injecte dans chaque texte.</p>
+      <div id="variables" class="variables">
+        <p class="muted small" id="var-empty">En attente du META-PROGRAMMEUR…</p>
+      </div>
+    </div>
+
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-photo"></i> Illustrations d'axes</div>
+      <div id="gallery" class="gallery">
+        <p class="muted small">Une image par axe, générée pendant la production.</p>
+      </div>
+    </div>
+
+    <div class="hud-panel">
+      <div class="panel-title"><i class="ti ti-report-analytics"></i> Rapport de cohérence</div>
+      <div id="report" class="report"><p class="muted small">Le VÉRIFICATEUR GLOBAL lira les 200 textes en fin de mission.</p></div>
+    </div>
+  </section>
+
+</main>
+<div id="toasts" class="toasts"></div>
+<script>
+function toast(msg, kind='info'){
+  const t=document.createElement('div'); t.className='toast '+kind; t.textContent=msg;
+  document.getElementById('toasts').appendChild(t);
+  setTimeout(()=>t.remove(), 4200);
+}
+</script>
+<script src="/socio/static/socio.js"></script>
+</body>
+</html>

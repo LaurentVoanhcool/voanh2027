@@ -236,6 +236,71 @@ class Dispatcher:
                 last_error = exc
         raise RuntimeError(f"Image impossible : {last_error}")
 
+    async def chat_on_key(self, key_id: int, messages: list[dict],
+                          model: str | None = None, max_tokens: int = 2000,
+                          temperature: float = 0.7,
+                          max_continuations: int = 2) -> str:
+        """Chat épinglé sur UNE clé précise (le gouverneur RPM de l'appelant
+        gère le rythme) — réutilise la quarantaine, les stats et la continuation."""
+        await self.refresh_keys()
+        state = self.states.get(key_id)
+        if state is None:
+            raise RuntimeError("Clé inconnue ou inactive")
+        models = [model] if model else [config.AGNES_TEXT_MODEL,
+                                        config.AGNES_TEXT_MODEL_FALLBACK]
+        last_error: Exception | None = None
+        for m in models:
+            try:
+                work = [dict(x) for x in messages]
+                parts: list[str] = []
+                for _ in range(max_continuations + 1):
+                    data = await self._execute(
+                        state, "chat",
+                        {"model": m, "messages": work, "max_tokens": max_tokens,
+                         "temperature": temperature},
+                        config.AGNES_CHAT_URL, config.CHAT_TIMEOUT,
+                    )
+                    choice = data["choices"][0]
+                    content = choice["message"]["content"]
+                    if isinstance(content, list):
+                        content = " ".join(
+                            p.get("text", "") for p in content if isinstance(p, dict)
+                        )
+                    parts.append(content)
+                    if choice.get("finish_reason") != "length":
+                        break
+                    work.append({"role": "assistant", "content": content})
+                    work.append({"role": "user", "content":
+                                 "Continue exactement là où tu t'es arrêté, sans répéter."})
+                return "".join(parts)
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+        raise RuntimeError(f"Chat impossible (clé {key_id}) : {last_error}")
+
+    async def image_on_key(self, key_id: int, prompt: str, size: str = "1024x1024",
+                           user_id: int | None = None) -> tuple[bytes, str]:
+        """Image épinglée sur UNE clé précise."""
+        await self.refresh_keys()
+        state = self.states.get(key_id)
+        if state is None:
+            raise RuntimeError("Clé inconnue ou inactive")
+        last_error: Exception | None = None
+        for m in config.AGNES_IMAGE_MODEL_FALLBACKS:
+            try:
+                data = await self._execute(
+                    state, "image",
+                    {"model": m, "prompt": prompt, "size": size, "n": 1,
+                     "response_format": "b64_json"},
+                    config.AGNES_IMAGE_URL, config.IMAGE_TIMEOUT,
+                )
+                b64 = data["data"][0].get("b64_json")
+                if not b64:
+                    raise RuntimeError("Réponse sans b64_json")
+                return base64.b64decode(b64), m
+            except Exception as exc:  # noqa: BLE001
+                last_error = exc
+        raise RuntimeError(f"Image impossible (clé {key_id}) : {last_error}")
+
     async def parallel_images(self, prompts: list[str], size: str,
                               on_one, user_id: int | None = None) -> None:
         """Lance les prompts en vagues parallèles (une clé = une image à la fois)."""
