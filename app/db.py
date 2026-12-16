@@ -166,11 +166,31 @@ CREATE TABLE IF NOT EXISTS settings (
 def init_db() -> None:
     conn = db()
     conn.executescript(SCHEMA)
+    _migrate(conn)
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)", (k, v))
     seed_styles(conn)
     seed_presets(conn)
     conn.commit()
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Migrations légères : colonnes ajoutées si absentes."""
+    migrations = [
+        ("drawers", "temperature", "REAL"),
+        ("drawers", "model", "TEXT"),
+        ("drawers", "persona", "TEXT"),
+        ("drawers", "auto_image", "INTEGER DEFAULT 0"),
+        ("evolution_log", "drawer_id", "INTEGER"),
+        ("evolution_log", "status", "TEXT DEFAULT 'proposed'"),
+    ]
+    for table, column, coltype in migrations:
+        cols = [r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+        if column not in cols:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}")
+            except sqlite3.OperationalError:
+                pass
 
 
 def seed_styles(conn: sqlite3.Connection) -> None:

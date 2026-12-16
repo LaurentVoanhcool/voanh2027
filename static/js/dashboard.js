@@ -33,9 +33,13 @@ async function refresh(){
   try{
     const evo=await api('/api/evolution');
     document.getElementById('evolution').innerHTML=evo.length
-      ?evo.map(e=>`<div><span class="tag ok">${e.kind}</span> ${e.content} <span class="muted small">${e.created_at}</span></div>`).join('')
-      :'<span class="muted">Rien encore — l\'IA n\'a pas encore appris.</span>';
+      ?evo.map(e=>`<div><span class="tag ${e.status==='applied'?'ok':(e.kind==='proposal'?'warn':'ok')}">${e.kind}${e.status==='applied'?' ✓':''}</span> ${e.content} <span class="muted small">${e.created_at}</span>${e.kind==='proposal'&&e.status!=='applied'?` <button class="btn sm primary" onclick="applyProposal(${e.id})">✅ Appliquer</button>`:''}</div>`).join('')
+      :`<span class="muted">Rien encore — l\\'IA n\\'a pas encore appris.</span>`;
   }catch(e){}
+}
+async function applyProposal(id){
+  try{ await api(`/api/evolution/${id}/apply`,{method:'POST'}); toast('✅ Proposition appliquée à la mémoire du tiroir'); refresh(); }
+  catch(e){ toast('Erreur : '+e.message,'error'); }
 }
 refresh(); setInterval(refresh,15000);
 

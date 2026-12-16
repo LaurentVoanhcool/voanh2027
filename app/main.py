@@ -17,6 +17,7 @@ from . import agents, blocks, bulk, config, security
 from .db import db, init_db
 from .dispatcher import dispatcher, key_stats_snapshot
 from .memory import build_context, extract_lessons, maybe_summarize
+from .seed_blocks import seed_user_blocks
 
 BASE = Path(__file__).resolve().parent.parent
 config.ensure_dirs()
@@ -132,6 +133,7 @@ def register(username: str = Form(...), password: str = Form(...),
     )
     conn.commit()
     _insert_user_keys(cur.lastrowid, keys_text)
+    seed_user_blocks(cur.lastrowid)
     token = security.create_session(cur.lastrowid)
     resp = JSONResponse({"ok": True, "username": username})
     resp.set_cookie(security.SESSION_COOKIE, token, httponly=True, samesite="lax")
@@ -272,6 +274,10 @@ async def chat(request: Request):
         raise HTTPException(400, "Message vide")
 
     conn = db()
+    drawer_row = conn.execute("SELECT * FROM drawers WHERE id = ? AND user_id = ?",
+                              (drawer_id, user["id"])).fetchone()
+    if not drawer_row:
+        raise HTTPException(404, "Tiroir introuvable")
 
     # --- Image jointe (img→txt) : sauvegarde locale puis analyse multi-modale ---
     image_path = None
@@ -336,7 +342,11 @@ async def chat(request: Request):
             ]})
         else:
             history.append({"role": "user", "content": effective_message})
-        reply = await dispatcher.chat(history, user_id=user["id"])
+        reply = await dispatcher.chat(
+            history, user_id=user["id"],
+            temperature=drawer_row["temperature"] if drawer_row["temperature"] is not None else 0.7,
+            model=drawer_row["model"] or None,
+        )
         result = {"pattern": "single", "steps": [], "final": reply}
     else:
         result = await agents.run_pattern(user["id"], drawer_id, effective_message, pattern,
@@ -354,7 +364,9 @@ async def chat(request: Request):
 
     # --- Mode auto : l'IA génère une image à partir du contexte de sa réponse ---
     auto_image = None
-    if config.get_setting(conn, "auto_image_mode", "0") == "1" and len(reply) > 60:
+    drawer_auto = (drawer_row["auto_image"] or 0) == 1
+    if (drawer_auto or config.get_setting(conn, "auto_image_mode", "0") == "1") \
+            and len(reply) > 60:
         try:
             iprompt = await dispatcher.chat([
                 {"role": "system", "content": "Converts this into ONE vivid English image"
@@ -379,10 +391,48 @@ async def chat(request: Request):
         except Exception:  # noqa: BLE001
             pass
 
+    # --- Outil Storyboard : génère réellement les images de chaque plan ---
+    storyboard_images = []
+    if tool_config and tool_config.get("mode") == "storyboard" and message:
+        try:
+            items = tool_config.get("items", [])[:6]
+            plan_prompts = await asyncio.gather(*[
+                dispatcher.chat([
+                    {"role": "system", "content": "Converts the scene into ONE English"
+                     " image prompt (max 60 words) for this camera framing: " + it
+                     + ". Return ONLY the prompt."},
+                    {"role": "user", "content": message},
+                ], max_tokens=120, user_id=user["id"]) for it in items
+            ], return_exceptions=True)
+            prompts = [p for p in plan_prompts if isinstance(p, str)]
+
+            def save_one(prompt: str, data: bytes, model: str, error):
+                if error:
+                    return
+                path = bulk.save_image_bytes(data)
+                conn2 = db()
+                conn2.execute(
+                    "INSERT INTO images(job_id, user_id, prompt, style_slug, model, file_path)"
+                    " VALUES (NULL, ?, ?, NULL, ?, ?)", (user["id"], prompt, model, path))
+                conn2.execute(
+                    "INSERT INTO messages(drawer_id, role, content, kind, meta_json)"
+                    " VALUES (?, 'assistant', ?, 'image', ?)",
+                    (drawer_id, prompt,
+                     json.dumps({"image": "/" + path, "auto": True,
+                                 "storyboard": True}, ensure_ascii=False)))
+                conn2.commit()
+                storyboard_images.append("/" + path)
+
+            await dispatcher.parallel_images(prompts, "1024x1792", save_one,
+                                             user_id=user["id"])
+        except Exception:  # noqa: BLE001
+            pass
+
     asyncio.ensure_future(maybe_summarize(drawer_id))
     return {"ok": True, "reply": reply, "pattern": result["pattern"],
             "steps": result.get("steps", []), "avg_score": result.get("avg_score"),
-            "image_path": image_path, "auto_image": auto_image}
+            "image_path": image_path, "auto_image": auto_image,
+            "storyboard_images": storyboard_images}
 
 
 @app.post("/api/drawers/{drawer_id}/qcm")
@@ -414,6 +464,240 @@ async def make_qcm(drawer_id: int, request: Request):
 async def learn(drawer_id: int, request: Request):
     user = security.require_user(request)
     lessons = await extract_lessons(drawer_id, user["id"])
+    return {"ok": True, "lessons": lessons}
+
+
+@app.patch("/api/drawers/{drawer_id}")
+async def update_drawer(drawer_id: int, request: Request):
+    """Paramétrage par tiroir : persona, modèle, température, image auto."""
+    user = security.require_user(request)
+    form = await request.json()
+    conn = db()
+    row = conn.execute("SELECT id FROM drawers WHERE id = ? AND user_id = ?",
+                       (drawer_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Tiroir introuvable")
+    updates, values = [], []
+    for field in ("name", "description", "persona", "model", "summary"):
+        if field in form:
+            updates.append(f"{field} = ?")
+            values.append(form[field])
+    if "temperature" in form:
+        updates.append("temperature = ?")
+        values.append(max(0.0, min(2.0, float(form["temperature"] or 0.7))))
+    if "auto_image" in form:
+        updates.append("auto_image = ?")
+        values.append(1 if form["auto_image"] else 0)
+    if updates:
+        values.append(drawer_id)
+        conn.execute(f"UPDATE drawers SET {', '.join(updates)} WHERE id = ?", values)
+        conn.commit()
+    return {"ok": True}
+
+
+@app.get("/api/agents")
+def list_agents(request: Request):
+    user = security.require_user(request)
+    rows = db().execute(
+        "SELECT id, name, role, persona, model, active FROM agents"
+        " WHERE user_id = ? ORDER BY id", (user["id"],),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/agents")
+async def create_agent(request: Request):
+    """Création manuelle d'agents maître / sous-agents par l'utilisateur."""
+    user = security.require_user(request)
+    form = await request.json()
+    cur = db().execute(
+        "INSERT INTO agents(user_id, name, role, persona, model, drawer_id)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
+        (user["id"], form.get("name", "Agent"), form.get("role", "worker"),
+         form.get("persona", ""), form.get("model") or None,
+         form.get("drawer_id")),
+    )
+    db().commit()
+    return {"ok": True, "id": cur.lastrowid}
+
+
+@app.delete("/api/agents/{agent_id}")
+async def delete_agent(agent_id: int, request: Request):
+    user = security.require_user(request)
+    conn = db()
+    row = conn.execute("SELECT user_id FROM agents WHERE id = ?", (agent_id,)).fetchone()
+    if not row or row["user_id"] != user["id"]:
+        raise HTTPException(404, "Agent introuvable")
+    conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
+    conn.commit()
+    return {"ok": True}
+
+
+@app.post("/api/agents/ai-propose")
+async def ai_propose_agents(request: Request):
+    """L'IA propose et crée une escadrille d'agents selon le besoin."""
+    user = security.require_user(request)
+    form = await request.json()
+    created = await agents.propose_agents(user["id"], form.get("need", ""))
+    if not created:
+        raise HTTPException(502, "L'IA n'a pas pu proposer d'agents, réessaie")
+    return {"ok": True, "agents": created}
+
+
+@app.post("/api/knowledge/seed")
+async def knowledge_seed(request: Request):
+    """Base de « conscience humaine » : un tiroir que l'IA remplit et classe elle-même."""
+    user = security.require_user(request)
+    conn = db()
+    row = conn.execute("SELECT id FROM drawers WHERE user_id = ? AND name LIKE ?",
+                       (user["id"], "%Conscience humaine%")).fetchone()
+    if row:
+        return {"ok": True, "drawer_id": row["id"], "existing": True}
+    cur = conn.execute(
+        "INSERT INTO drawers(user_id, name, description, persona) VALUES (?, ?, ?, ?)",
+        (user["id"], "Conscience humaine",
+         "Base de connaissance humaine cataloguée par l'IA : arts, sciences, philosophie, "
+         "technique, marketing… L'IA la développe elle-même, thème par thème.",
+         "Tu es le bibliothécaire de la connaissance humaine : exhaustif, classé, précis."),
+    )
+    conn.commit()
+    return {"ok": True, "drawer_id": cur.lastrowid, "existing": False}
+
+
+@app.post("/api/knowledge/{drawer_id}/theme")
+async def knowledge_theme(drawer_id: int, request: Request):
+    """L'IA catalogue un thème dans le tiroir de connaissance (auto-développement)."""
+    user = security.require_user(request)
+    form = await request.json()
+    theme = (form.get("theme") or "").strip()
+    if not theme:
+        raise HTTPException(400, "Thème vide")
+    conn = db()
+    row = conn.execute("SELECT * FROM drawers WHERE id = ? AND user_id = ?",
+                       (drawer_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Tiroir introuvable")
+    try:
+        existing_lessons = json.loads(row["lessons_json"] or "[]")
+    except ValueError:
+        existing_lessons = []
+    raw = await dispatcher.chat([
+        {"role": "system", "content": "Tu catalogues un thème de la connaissance humaine "
+         "dans une mémoire structurée. Réponds en 5 à 8 points factuels (une ligne chacun), "
+         "commencant par '- ', couvrant l'essentiel du thème."},
+        {"role": "user", "content": f"Thème : {theme}"},
+    ], max_tokens=500, user_id=user["id"])
+    conn.execute(
+        "INSERT INTO messages(drawer_id, role, content, kind, meta_json)"
+        " VALUES (?, 'assistant', ?, 'knowledge', ?)",
+        (drawer_id, raw, json.dumps({"theme": theme}, ensure_ascii=False)),
+    )
+    new_lessons = [l[2:].strip() for l in raw.splitlines() if l.strip().startswith("-")]
+    merged = list(dict.fromkeys(existing_lessons + new_lessons))[-40:]
+    conn.execute("UPDATE drawers SET lessons_json = ? WHERE id = ?",
+                 (json.dumps(merged, ensure_ascii=False), drawer_id))
+    conn.execute(
+        "INSERT INTO evolution_log(user_id, drawer_id, kind, content, status)"
+        " VALUES (?, ?, 'knowledge', ?, 'applied')",
+        (user["id"], drawer_id, f"Thème catalogué : {theme}"),
+    )
+    conn.commit()
+    return {"ok": True, "points": new_lessons}
+
+
+@app.post("/api/drawers/{drawer_id}/blocks/{block_id}/apply")
+async def apply_block_in_chat(drawer_id: int, block_id: int, request: Request):
+    """Blocs à la volée : l'IA remplit les variables avec le contexte du tiroir
+    et insère le résultat dans la conversation."""
+    user = security.require_user(request)
+    form = await request.json()
+    row = db().execute("SELECT template FROM blocks WHERE id = ? AND user_id = ?",
+                       (block_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Bloc introuvable")
+    brief = form.get("brief", "")
+    rendered = blocks.fill_and_save(user["id"], block_id, {})
+    try:
+        variables = blocks.extract_variables(row["template"])
+        if variables:
+            filled = await dispatcher.chat([
+                {"role": "system", "content": "Tu remplis les variables d'un template validé."
+                 " Réponds UNIQUEMENT en JSON : {\"var\": \"valeur\", ...}"},
+                {"role": "user", "content": f"Variables : {variables}\nContexte du tiroir : "
+                 f"{brief}\nTemplate :\n{row['template'][:1500]}"},
+            ], max_tokens=900, user_id=user["id"])
+            s, e = filled.find("{"), filled.rfind("}")
+            values = json.loads(filled[s:e + 1]) if s >= 0 else {}
+            rendered = blocks.fill_and_save(user["id"], block_id, values)
+    except Exception:  # noqa: BLE001
+        pass
+    conn = db()
+    conn.execute(
+        "INSERT INTO messages(drawer_id, role, content, kind, meta_json)"
+        " VALUES (?, 'assistant', ?, 'block', ?)",
+        (drawer_id, rendered, json.dumps({"block_id": block_id}, ensure_ascii=False)),
+    )
+    conn.commit()
+    return {"ok": True, "rendered": rendered}
+
+
+@app.post("/api/drawers/{drawer_id}/improve")
+async def propose_improvements(drawer_id: int, request: Request):
+    """Boucle d'amélioration : l'IA critique ses propres réglages et propose mieux."""
+    user = security.require_user(request)
+    conn = db()
+    row = conn.execute("SELECT * FROM drawers WHERE id = ? AND user_id = ?",
+                       (drawer_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Tiroir introuvable")
+    try:
+        lessons = json.loads(row["lessons_json"] or "[]")
+    except ValueError:
+        lessons = []
+    raw = await dispatcher.chat([
+        {"role": "system", "content": "Tu auto-évalues ton assistant sur ce tiroir. "
+         'Réponds UNIQUEMENT en JSON : {"proposals": ["amélioration concrète 1", ...]}'
+         " — 3 propositions max, actionnables (persona, style, méthode, bloc)."},
+        {"role": "user", "content": f"Persona : {row['persona'] or '—'}\n"
+         f"Leçons actuelles : {lessons}\nRésumé : {row['summary'] or '—'}"},
+    ], max_tokens=400, user_id=user["id"])
+    try:
+        s, e = raw.find("{"), raw.rfind("}")
+        proposals = json.loads(raw[s:e + 1]).get("proposals", [])
+    except (ValueError, TypeError):
+        raise HTTPException(502, "Propositions illisibles, réessaie")
+    ids = []
+    for p in proposals[:5]:
+        cur = conn.execute(
+            "INSERT INTO evolution_log(user_id, drawer_id, kind, content, status)"
+            " VALUES (?, ?, 'proposal', ?, 'proposed')", (user["id"], drawer_id, str(p)),
+        )
+        ids.append(cur.lastrowid)
+    conn.commit()
+    return {"ok": True, "proposals": proposals, "ids": ids}
+
+
+@app.post("/api/evolution/{log_id}/apply")
+async def apply_improvement(log_id: int, request: Request):
+    """Validation utilisateur : la proposition devient une leçon du tiroir."""
+    user = security.require_user(request)
+    conn = db()
+    row = conn.execute("SELECT * FROM evolution_log WHERE id = ? AND user_id = ?",
+                       (log_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "Introuvable")
+    drawer = conn.execute("SELECT lessons_json FROM drawers WHERE id = ?",
+                          (row["drawer_id"],)).fetchone()
+    try:
+        lessons = json.loads(drawer["lessons_json"] or "[]") if drawer else []
+    except ValueError:
+        lessons = []
+    lessons = list(dict.fromkeys(lessons + [row["content"]]))[-20:]
+    if drawer:
+        conn.execute("UPDATE drawers SET lessons_json = ? WHERE id = ?",
+                     (json.dumps(lessons, ensure_ascii=False), row["drawer_id"]))
+    conn.execute("UPDATE evolution_log SET status = 'applied' WHERE id = ?", (log_id,))
+    conn.commit()
     return {"ok": True, "lessons": lessons}
 
 
@@ -743,8 +1027,8 @@ async def set_settings(request: Request):
 def evolution(request: Request):
     user = security.require_user(request)
     rows = db().execute(
-        "SELECT kind, content, created_at FROM evolution_log WHERE user_id = ?"
-        " ORDER BY id DESC LIMIT 100", (user["id"],)).fetchall()
+        "SELECT id, drawer_id, kind, content, status, created_at FROM evolution_log"
+        " WHERE user_id = ? ORDER BY id DESC LIMIT 100", (user["id"],)).fetchall()
     return [dict(r) for r in rows]
 
 

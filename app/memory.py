@@ -27,6 +27,8 @@ def build_context(drawer_id: int, user_id: int) -> list[dict]:
         "Tu es l'IA de VOANH 2027, plateforme multi-agent futuriste créée par Laurent Voanh.",
         "Réponds en français, de façon structurée et utile.",
     ]
+    if drawer["persona"]:
+        system_parts.append("Ta persona pour ce tiroir : " + drawer["persona"])
     if user and user["profile_json"] and user["profile_json"] != "{}":
         system_parts.append("Profil utilisateur : " + user["profile_json"])
     if drawer["description"]:

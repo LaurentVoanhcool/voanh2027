@@ -94,6 +94,89 @@ async function loadTools(){
   sel.innerHTML='<option value="">Outil…</option>'+tools.map(t=>`<option value="${t.slug}" title="${t.description||''}">${t.name}</option>`).join('');
 }
 
+/* ----- Agents (création manuelle + proposition IA) ----- */
+async function loadAgents(){
+  try{
+    const list=await api('/api/agents');
+    document.getElementById('side-agents').innerHTML=list.map(a=>
+      `<div class="kpi"><span title="${a.persona||''}">${a.name} <span class="muted small">(${a.role})</span></span>
+       <button class="btn sm danger" onclick="delAgent(${a.id})">✕</button></div>`).join('')
+      ||'<span class="muted small">Aucun agent — crée-les ou demande à l\'IA.</span>';
+  }catch(e){}
+}
+async function delAgent(id){ await api(`/api/agents/${id}`,{method:'DELETE'}); loadAgents(); }
+async function aiProposeAgents(){
+  const need=prompt('Besoin / mission pour la nouvelle escadrille d\'agents :');
+  if(!need) return;
+  toast('🤖 L\'IA conçoit ton escadrille…');
+  try{
+    const j=await api('/api/agents/ai-propose',{method:'POST',body:JSON.stringify({need})});
+    toast(`✅ ${j.agents.length} agent(s) créés : `+j.agents.map(a=>a.name).join(', '));
+    loadAgents();
+  }catch(e){ toast('Erreur : '+e.message,'error'); }
+}
+
+/* ----- Conscience humaine : catalogage de thèmes ----- */
+async function knowledgeTheme(){
+  const theme=prompt('Thème de connaissance humaine à cataloguer (art, science, philosophie…) :');
+  if(!theme) return;
+  toast('🌍 L\'IA catalogue : '+theme);
+  try{
+    const seed=await api('/api/knowledge/seed',{method:'POST',body:JSON.stringify({})});
+    await api(`/api/knowledge/${seed.drawer_id}/theme`,{method:'POST',body:JSON.stringify({theme})});
+    toast(`✅ « ${theme} » catalogué (tiroir Conscience humaine)`);
+    loadDrawers(); loadMemory();
+  }catch(e){ toast('Erreur : '+e.message,'error'); }
+}
+
+/* ----- Blocs à la volée : l'IA remplit avec le contexte du tiroir ----- */
+async function loadSideBlocks(){
+  try{
+    const blocks=await api('/api/blocks');
+    document.getElementById('side-blocks').innerHTML=blocks.slice(0,6).map(b=>
+      `<button class="btn sm ghost full-w" onclick="applyBlock(${b.id})"><i class="ti ti-puzzle"></i> ${b.name}</button>`).join('')
+      ||'<span class="muted small">Aucun bloc — crée-les dans Blocs.</span>';
+  }catch(e){}
+}
+async function applyBlock(id){
+  const brief=prompt('Brief (vide = contexte du tiroir) :')||'';
+  toast('🧩 Remplissage du bloc par l\'IA…');
+  try{
+    const j=await api(`/api/drawers/${currentDrawer}/blocks/${id}/apply`,
+      {method:'POST',body:JSON.stringify({brief})});
+    addMessage('assistant',j.rendered,{},{animate:false});
+    toast('✅ Bloc rempli et inséré dans la conversation');
+  }catch(e){ toast('Erreur : '+e.message,'error'); }
+}
+
+/* ----- Auto-amélioration : propositions validables ----- */
+async function improveSelf(){
+  if(!currentDrawer) return;
+  toast('🚀 L\'IA analyse ses limites…');
+  try{
+    const j=await api(`/api/drawers/${currentDrawer}/improve`,{method:'POST',body:JSON.stringify({})});
+    addMessage('assistant','🔧 Propositions d\'amélioration :\n'+j.proposals.map((p,i)=>`${i+1}. ${p}`).join('\n')
+      +'\n\n(Valide-les dans Dashboard → Journal d\'évolution)',{},{animate:false});
+    toast('✅ '+j.proposals.length+' proposition(s) — à valider dans le Dashboard');
+  }catch(e){ toast('Erreur : '+e.message,'error'); }
+}
+
+/* ----- Paramètres du tiroir ----- */
+async function drawerSettings(){
+  if(!currentDrawer) return;
+  const m=await api(`/api/drawers/${currentDrawer}/memory`).catch(()=>({}));
+  const persona=prompt('Persona de l\'IA pour ce tiroir :')??null;
+  if(persona===null) return;
+  const temp=prompt('Température (0.0 - 2.0) :','0.7');
+  const model=prompt('Modèle (vide = agnes-3.0-flash) :')||null;
+  const auto=confirm('Générer des images automatiquement dans ce tiroir ?');
+  try{
+    await api(`/api/drawers/${currentDrawer}`,{method:'PATCH',body:JSON.stringify({
+      persona:persona||null, temperature:temp?parseFloat(temp):null, model, auto_image:auto})});
+    toast('✅ Tiroir paramétré');
+  }catch(e){ toast('Erreur : '+e.message,'error'); }
+}
+
 function scrollBottom(){
   const box=document.getElementById('messages');
   box.scrollTop=box.scrollHeight;
@@ -182,4 +265,4 @@ document.getElementById('chat-text').addEventListener('keydown',e=>{
 document.getElementById('drawer-select').onchange=e=>{ currentDrawer=+e.target.value; loadMessages(); loadMemory(); };
 
 const USER=document.querySelector('.nav-user .chip')?.textContent.trim()||'';
-loadDrawers(); loadPresets(); loadTools(); loadSide();
+loadDrawers(); loadPresets(); loadTools(); loadSide(); loadAgents(); loadSideBlocks();

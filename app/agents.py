@@ -44,7 +44,8 @@ async def _single(task: str, personas: list[dict], user_id: int) -> dict:
     text = await dispatcher.chat(
         [{"role": "system", "content": f"Tu es {name}, agent expert."} if personas else
          {"role": "system", "content": "Tu es un assistant expert."},
-         {"role": "user", "content": task}]
+         {"role": "user", "content": task}],
+        user_id=user_id, model=(personas[0].get("model") if personas else None),
     )
     return {"pattern": "single", "steps": [{"agent": name, "output": text}]}
 
@@ -60,7 +61,7 @@ async def _debate(task: str, personas: list[dict], user_id: int) -> dict:
             {"role": "system", "content": f"Tu es {persona['name']}, {persona.get('persona') or 'expert'}."
              " Réponds brièvement (120 mots max) en construisant sur les arguments précédents."},
             {"role": "user", "content": context},
-        ], max_tokens=400, user_id=user_id)
+        ], max_tokens=400, user_id=user_id, model=persona.get("model") or None)
         rounds.append({"agent": persona["name"], "output": out})
         context += f"\n\n{persona['name']} : {out}"
     synth = await dispatcher.chat([
@@ -84,7 +85,7 @@ async def _pipeline(task: str, personas: list[dict], user_id: int) -> dict:
         out = await dispatcher.chat([
             {"role": "system", "content": f"Tu es {stage['name']} : {stage.get('persona') or stage['name']}."},
             {"role": "user", "content": current},
-        ], max_tokens=1200, user_id=user_id)
+        ], max_tokens=1200, user_id=user_id, model=stage.get("model") or None)
         steps.append({"agent": stage["name"], "output": out})
         current = out
     return {"pattern": "pipeline", "steps": steps, "final": current}
@@ -96,7 +97,7 @@ async def _jury(task: str, personas: list[dict], user_id: int) -> dict:
         dispatcher.chat([
             {"role": "system", "content": f"Tu es {w['name']}. Propose ta meilleure réponse."},
             {"role": "user", "content": task},
-        ], max_tokens=900, user_id=user_id) for w in workers
+        ], max_tokens=900, user_id=user_id, model=w.get("model") or None) for w in workers
     ])
     ballots = "\n\n".join(f"--- Proposition {w['name']} ---\n{d}"
                           for w, d in zip(workers, drafts))
@@ -116,7 +117,7 @@ async def _parallel(task: str, personas: list[dict], user_id: int) -> dict:
         dispatcher.chat([
             {"role": "system", "content": f"Tu es {w['name']}. {w.get('persona') or ''}"},
             {"role": "user", "content": task},
-        ], max_tokens=800, user_id=user_id) for w in workers
+        ], max_tokens=800, user_id=user_id, model=w.get("model") or None) for w in workers
     ], return_exceptions=True)
     steps = []
     for w, o in zip(workers, outs):
@@ -199,3 +200,31 @@ async def _voanh(task: str, cfg: dict, user_id: int) -> dict:
     avg = round(sum(scores.values()) / len(scores), 1) if scores else None
     return {"pattern": "voanh", "steps": steps, "final": final,
             "avg_score": avg, "threshold": score_threshold}
+
+
+async def propose_agents(user_id: int, need: str) -> list[dict]:
+    """L'IA propose 2 à 4 agents (maître + sous-agents) adaptés au besoin."""
+    raw = await dispatcher.chat([
+        {"role": "system", "content": "Tu conçois des escadrilles d'agents. Réponds "
+         'UNIQUEMENT en JSON : {"agents": [{"name": "...", "role": "master|worker|critic",'
+         ' "persona": "description courte du rôle et du style", "model": null}]} — 2 à 4 agents.'},
+        {"role": "user", "content": f"Besoin : {need}"},
+    ], max_tokens=500, user_id=user_id)
+    try:
+        s, e = raw.find("{"), raw.rfind("}")
+        data = json.loads(raw[s:e + 1])
+        agents_list = [a for a in data.get("agents", []) if isinstance(a, dict)]
+    except (ValueError, TypeError):
+        return []
+    conn = db()
+    created = []
+    for a in agents_list[:6]:
+        cur = conn.execute(
+            "INSERT INTO agents(user_id, name, role, persona, model)"
+            " VALUES (?, ?, ?, ?, ?)",
+            (user_id, a.get("name", "Agent"), a.get("role", "worker"),
+             a.get("persona", ""), a.get("model")),
+        )
+        created.append({"id": cur.lastrowid, **a})
+    conn.commit()
+    return created

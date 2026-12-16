@@ -40,10 +40,20 @@
     <h2 class="panel-title"><i class="ti ti-heart-handshake"></i> Relation</h2>
     <canvas id="rel-chart" height="110"></canvas>
     <div id="side-rel" class="side-block">—</div>
-    <h2 class="panel-title"><i class="ti ti-components"></i> Blocs rapides</h2>
+    <h2 class="panel-title"><i class="ti ti-components"></i> Blocs à la volée</h2>
     <div id="side-blocks" class="side-block"></div>
+    <h2 class="panel-title"><i class="ti ti-users-group"></i> Agents</h2>
+    <div id="side-agents" class="side-block"></div>
+    <div class="row gap wrap-actions">
+      <button class="btn sm ghost" onclick="aiProposeAgents()" title="L'IA crée une escadrille"><i class="ti ti-wand"></i> IA propose</button>
+      <button class="btn sm ghost" onclick="knowledgeTheme()" title="Cataloguer un thème dans la conscience humaine"><i class="ti ti-world"></i> Connaissance</button>
+    </div>
     <h2 class="panel-title"><i class="ti ti-brain"></i> Mémoire du tiroir</h2>
     <div id="side-memory" class="side-block small">—</div>
+    <div class="row gap wrap-actions">
+      <button class="btn sm ghost" onclick="improveSelf()" title="L'IA propose des améliorations"><i class="ti ti-rocket"></i> S'améliorer</button>
+      <button class="btn sm ghost" onclick="drawerSettings()" title="Paramétrer ce tiroir"><i class="ti ti-settings"></i> Tiroir</button>
+    </div>
   </aside>
 </div>
 {% endblock %}

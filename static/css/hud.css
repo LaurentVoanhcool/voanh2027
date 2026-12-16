@@ -153,3 +153,5 @@ th{color:var(--cyan);font-weight:500;text-transform:uppercase;font-size:.72rem;l
 .img-preview{display:flex;align-items:center;gap:.5rem;margin-top:.4rem}
 .img-preview img{max-height:70px;border:1px solid var(--border);clip-path:var(--clip)}
 .attach{cursor:pointer;align-self:flex-end}
+.full-w{width:100%;justify-content:flex-start;margin-bottom:.3rem}
+.wrap-actions{flex-wrap:wrap;margin-bottom:.8rem}
