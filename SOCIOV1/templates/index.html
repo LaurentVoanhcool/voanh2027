@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}SOCIOV1 — Centre de recherche{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>Centre de recherche sociologique</h1>
+  <p>Écris un sujet précis. Le PLANIFICATEUR se programme tout seul (variables + sommaire
+  de {{ target }} textes), 10 ouvriers sociologues écrivent en parallèle, chacun sur sa
+  clé API, le VÉRIFICATEUR refuse les textes mécaniques, l'ACCÉLÉRATEUR reprogramme la
+  campagne en direct. Tu regardes tout le monde travailler.</p>
+  <form method="post" action="/campaign/new" class="new-campaign">
+    <input type="text" name="subject" required maxlength="400"
+           placeholder="Sujet précis — ex. : Canicule et inégalités à Marseille : qui meurt, qui décide, qui paye ?">
+    <label>Textes <input type="number" name="target" value="{{ target }}" min="10" max="400"></label>
+    <button type="submit">Lancer la recherche</button>
+  </form>
+</section>
+<section class="grid">
+{% for c in campaigns %}
+  <a class="card campaign" href="/campaign/{{ c.id }}">
+    <div class="num">#{{ c.id }}</div>
+    <div class="subject">{{ c.subject }}</div>
+    <div class="meta">
+      <span class="pill status-{{ c.status }}">{{ c.status }}</span>
+      <span>{{ c.done }}/{{ c.target }} textes</span>
+      <span>{{ c.phase }}</span>
+    </div>
+  </a>
+{% else %}
+  <p class="empty">Aucune campagne. Lance la première.</p>
+{% endfor %}
+</section>
+{% endblock %}

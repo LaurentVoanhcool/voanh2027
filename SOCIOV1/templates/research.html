@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}SOCIOV1 — Recherche #{{ camp.id }}{% endblock %}
+{% block content %}
+<h1>{{ camp.subject }}</h1>
+<div class="head-actions">
+  <a class="btn" href="/campaign/{{ camp.id }}">Vue live</a>
+  <a class="btn" href="/export/{{ camp.id }}.md">Export Markdown</a>
+  <a class="btn" href="/export/{{ camp.id }}.html">Export HTML</a>
+</div>
+{% if camp.synthesis %}
+<section class="synthesis visible">
+  <h3>Synthèse finale</h3>
+  <p>{{ camp.synthesis }}</p>
+</section>
+{% endif %}
+<form method="get" action="/research/{{ camp.id }}" class="search-form">
+  <input type="text" name="q" value="{{ q }}" placeholder="Recherche plein-texte dans les 200 textes…">
+  <button type="submit">Chercher</button>
+</form>
+<section class="grid">
+{% for t in texts %}
+  <a class="card text-card" href="#" onclick="openText({{ t.n }});return false;">
+    <div class="num">{{ t.n }}</div>
+    <div class="subject">{{ t.title }}</div>
+    <div class="meta"><span>{{ t.worker }}</span>
+      {% if t.score %}<span class="pill">{{ t.score }}/10</span>{% endif %}</div>
+  </a>
+{% else %}
+  <p class="empty">Aucun texte{% if q %} pour « {{ q }} »{% endif %}.</p>
+{% endfor %}
+</section>
+<div id="text-modal" class="modal hidden">
+  <div class="modal-box">
+    <button class="close danger" onclick="closeModal()">×</button>
+    <h2 id="modal-title"></h2>
+    <p class="meta" id="modal-meta"></p>
+    <div id="modal-body" class="modal-body"></div>
+  </div>
+</div>
+<script>window.CAMPAIGN_ID = {{ camp.id }};</script>
+<script src="/static/js/hud.js"></script>
+{% endblock %}
