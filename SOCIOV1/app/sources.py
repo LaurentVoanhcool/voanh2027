@@ -42,6 +42,26 @@ def _keywords(question: str) -> str:
     return " ".join(words[:8])
 
 
+def _domain_words(*texts: str) -> set[str]:
+    stop = {"le", "la", "les", "de", "des", "du", "un", "une", "et", "ou", "en",
+            "dans", "pour", "qui", "que", "quoi", "comment", "pourquoi", "sur",
+            "au", "aux", "à", "a", "the", "of", "and", "est", "sont", "être",
+            "avec", "par", "plus", "tout", "tous", "cette", "ce", "cet", "son",
+            "sa", "ses", "leur", "leurs", "nous", "vous", "il", "elle", "ils"}
+    out: set[str] = set()
+    for t in texts:
+        out |= {w for w in re.findall(r"[a-zà-ÿ0-9]{4,}", (t or "").lower())
+                if w not in stop}
+    return out
+
+
+def _relevant(doc: dict, domain: set[str], min_hits: int = 1) -> bool:
+    if not domain:
+        return True
+    doc_words = _domain_words(doc.get("title", ""), doc.get("body", ""))
+    return len(doc_words & domain) >= min_hits
+
+
 async def _get(http: httpx.AsyncClient, url: str, **kwargs) -> str | None:
     try:
         resp = await http.get(url, timeout=config.SOURCES_TIMEOUT,
@@ -171,7 +191,9 @@ async def gather(campaign_id: int, question: str, sub_queries: list[str] | None 
     from .db import log_event
     conn = db()
     kinds = kinds or config.SOURCES_KINDS
-    queries = [question] + (sub_queries or [])[:2]
+    queries = [question] + [q for q in (sub_queries or [])
+                            if isinstance(q, str) and q.strip()]
+    domain = _domain_words(question, *queries)
     kw = _keywords(question)
     async with httpx.AsyncClient() as http:
         tasks = []
@@ -183,10 +205,20 @@ async def gather(campaign_id: int, question: str, sub_queries: list[str] | None 
                 tasks.append(fetcher(http, q or kw, config.SOURCES_MAX_PER_KIND))
         results = await asyncio.gather(*tasks, return_exceptions=True)
     n = 0
+    dropped = 0
+    seen_urls: set[str] = set()
     for res in results:
         if isinstance(res, Exception) or not res:
             continue
         for doc in res:
+            url = doc.get("href", "")
+            if url and url in seen_urls:
+                continue
+            if not _relevant(doc, domain):
+                dropped += 1
+                continue
+            if url:
+                seen_urls.add(url)
             conn.execute(
                 "INSERT INTO sources(campaign_id, kind, title, body, url, keywords)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
@@ -195,8 +227,8 @@ async def gather(campaign_id: int, question: str, sub_queries: list[str] | None 
             n += 1
     conn.commit()
     log_event(campaign_id, "LEECHER",
-              f"{n} documents récupérés (sources libres sans clé : "
-              f"{', '.join(kinds)})")
+              f"{n} documents pertinents récupérés ({dropped} hors sujet écartés ; "
+              f"sources libres sans clé : {', '.join(kinds)})")
     return n
 
 

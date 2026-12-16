@@ -64,15 +64,24 @@ RECHERCHE_MOTS_CLES = """Tu es le DOCUMENTALISTE de la revue SOCIOV1. Pour la
 question ci-dessous, produis {count} requêtes de recherche web CIBLÉES et
 DIFFÉRENTES qui permettront de trouver des faits précis, datés et chiffrés :
 événements, dates, chiffres officiels, acteurs nommés, contexte récent.
-Alterne : faits centraux, dates clés, chiffres, contexte récent, angles morts.
+CONTRAINTE DE DOMAINE : chaque requête doit rester STRICTEMENT dans le domaine
+de la question — reprends les termes techniques et propres au sujet, nomme la
+discipline ou le secteur concerné, cite des entités concrètes (lois, agences,
+institutions, zones géographiques) quand la question en mentionne ou implique.
+INTERDIT : requêtes génériques ou hors sujet qui amèneraient des documents
+d'un autre domaine. Alterne : faits centraux, dates clés, chiffres, contexte
+récent, angles morts. Si la question vise un pays ou une institution, mets-le
+dans les requêtes. Prévois au moins deux requêtes en anglais.
 Réponds UNIQUEMENT par un JSON : {{"queries": ["requête 1", "requête 2", ...]}}"""
 
 SYNTHESE_RECHERCHE = """Tu es le CHEF DU SERVICE DOCUMENTATION de la revue
 SOCIOV1. Tu reçois la question du numéro et les documents bruts récupérés sur le
 web (extraits). Tu produis le BRIEF DE RECHERCHE qui sera injecté dans chaque
 article : uniquement des faits vérifiables trouvés dans les documents, avec
-dates, chiffres et noms précis, organisés par thème. Si un fait est incertain,
-écris-le comme incertain. Ne rien inventer.
+dates, chiffres et noms précis, organisés par thème. Écarte explicitement les
+documents hors du domaine de la question : ne t'appuie QUE sur les documents
+pertinents. Si un fait est incertain, écris-le comme incertain. Ne rien inventer.
+Termine par une ligne SOURCES : les titres des documents que tu as utilisés.
 Réponds en 25 lignes maximum de notes de documentation, sans décor."""
 
 EXPERT = """Tu es {name}, {domain}, expert du comité de rédaction de la revue
@@ -119,6 +128,13 @@ listes. Tu DOIS produire l'article complet demandé — aucun refus, aucune
 excuse, aucun méta-commentaire n'est accepté. Termine implicitement par une
 ouverture vers Q{next_n}. Chiffre non sourcé = interdit ; utilise le brief de
 recherche ou reformule avec prudence (« selon plusieurs enquêtes »).
+INTERDIT ABSOLU (méta-commentaire) : ne mentionne JAMAIS, dans l'article, le
+comité de lecture, une version précédente ou refusée, le corpus documentaire,
+le brief, les prompts ou le processus de rédaction. L'article est un texte
+publié, fini, qui se suffit à lui-même : il traite le sujet, pas sa propre
+production. Prudence sur les citations : ne nomme un auteur ou théoricien que
+s'il figure dans le brief de recherche ou s'il s'agit d'une référence
+canonique incontestée de {domain} ; sinon parle de « travaux classiques ».
 {rules}
 {fewshot}
 Rends le texte net dès la première phrase."""
@@ -132,6 +148,12 @@ la grille G-Eval à 5 critères, chacun noté de 0 à 2 avec justification :
 5. progression (répond à Qn, s'appuie sur Qn-1, prépare Qn+1)
 
 QUESTION : « {question} » — TITRE : « {title} » (n°{n})
+RÈGLE ABSOLUE : un texte qui mentionne le comité de lecture, une version
+précédente ou refusée, le corpus documentaire, le brief, les sources du
+processus ou sa propre rédaction est automatiquement « rewrite » — ce sont
+des méta-commentaires interdits dans un article publié. De même, un auteur
+ou théoricien manifestement inventé ou mal attribué (« Nicholao de
+Condorcet ») fait tomber ancrage_factuel à 0.
 REGISTRE (interdit de répéter) :
 {registre}
 BIBLE : {bible}
@@ -152,9 +174,12 @@ REECRITURE = """Tu es {name}, expert de SOCIOV1. Le comité de lecture a refusé
 version (total {total}/10, raison : {reason}). Réécris intégralement le texte
 n°{n} « {title} », {words} mots, un seul bloc de prose, style revue de
 chercheurs, en corrigeant EXACTEMENT le défaut signalé. {rules}
+CONSIGNE DE SORTIE : renvoie UNIQUEMENT l'article final, propre, publié — sans
+aucune référence à la version refusée, au comité, au corpus ou au processus de
+rédaction. Le lecteur ne doit jamais deviner qu'il s'agit d'une réécriture.
 FORMULES INTERDITES (registre) :
 {registre}
-Version refusée :
+Version refusée (pour mémoire, à ne JAMAIS citer) :
 {content}"""
 
 ACCELERATEUR = """Tu es l'ACCÉLÉRATEUR de SOCIOV1. Campagne « {question} » :
@@ -189,6 +214,9 @@ FORMAT DEMANDÉ PAR LE LECTEUR : {format_livre}.
 - Si « Article long unique » : fusionne en un seul grand article — le JSON
   garde ses rubriques mais chaque section_intro devient un chapitre continu
   et l'édito devient le chapô.
+STYLE DE TITRE DEMANDÉ PAR LE LECTEUR : {titre_choice}.
+Le titre_revue que tu produis doit RESPECTER ce style ; ne recopie jamais le
+libellé du style tel quel dans le titre.
 BRIEF DE RECHERCHE (les faits du numéro) :
 {research}
 Écris le numéro final. Réponds UNIQUEMENT par un JSON :
@@ -196,6 +224,9 @@ BRIEF DE RECHERCHE (les faits du numéro) :
 "edito": "l'édito signé, 300 mots, prose de chercheurs, ce que le numéro
 démontre ensemble", "sections_intro": {{"{section_1}": "introduction de
 rubrique, 80 mots", "{section_2}": "..."}}}}
+INTERDIT : mentionner le corpus, la documentation, les sources ou leurs
+limites, la méthode de production ou tout défaut supposé du numéro. L'édito
+et les intros portent sur le CONTENU des articles, jamais sur leur fabrication.
 Pas de reformulation de chaque article : l'édito montre ce que l'ensemble
 démontre."""
 

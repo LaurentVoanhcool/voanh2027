@@ -222,6 +222,12 @@ async def export_md(campaign_id: int):
             lines += [f"### {item['n']}. {item['title']}",
                       f"*{item['expert']} — {item['score']}/10*", "",
                       (item["body"] or ""), ""]
+    sources = revue.sources_for(campaign_id)
+    if sources:
+        lines += ["", "## Sources consultées", ""]
+        for i, s in enumerate(sources, 1):
+            url = f" <{s['url']}>" if s["url"] else ""
+            lines.append(f"{i}. [{s['kind']}] {s['title']}{url}")
     return "\n".join(lines)
 
 
@@ -254,6 +260,13 @@ async def export_html(campaign_id: int):
                          f"<p class=meta>{item['expert']} — {item['score']}/10</p>"
                          f"{body}</article>")
         parts.append("</section>")
+    if data.get("sources"):
+        parts.append("<section class=sources><h2>Sources consultées</h2><ol>")
+        for s in data["sources"]:
+            link = (f"<a href='{s['url']}'>{s['title']}</a>"
+                    if s["url"] else s["title"])
+            parts.append(f"<li>[{s['kind']}] {link}</li>")
+        parts.append("</ol></section>")
     style = ("body{font-family:Georgia,serif;max-width:860px;margin:2rem auto;"
              "line-height:1.65;color:#111}h1,h2,h3{color:#0a5c5c}.chapo{font-style:"
              "italic;color:#444}.meta{color:#777;font-size:.85em}.une{border-left:"
@@ -264,7 +277,9 @@ async def export_html(campaign_id: int):
              "padding-right:.08em;color:#0a5c5c;font-weight:700}"
              "img.cover{width:100%;max-height:340px;object-fit:cover}"
              "img.rubrique-img{width:180px;float:right;margin:0 0 .6rem .8rem;"
-             "border:1px solid #ccc}")
+             "border:1px solid #ccc}.sources{border-top:1px solid #ccc;"
+             "margin-top:2rem;padding-top:.8rem}.sources a{color:#0a5c5c}"
+             ".sources li{margin:.25rem 0;overflow-wrap:anywhere}")
     html = (f"<!doctype html><html lang=fr><head><meta charset=utf-8>"
             f"<title>{camp['titre_revue'] or 'SOCIOV1'}</title>"
             f"<style>{style}</style></head><body>{''.join(parts)}</body></html>")
