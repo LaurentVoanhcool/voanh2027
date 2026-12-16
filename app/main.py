@@ -30,6 +30,12 @@ def startup() -> None:
     init_db()
 
 
+@app.exception_handler(Exception)
+async def unhandled_exception(request: Request, exc: Exception):
+    """Toute erreur renvoie du JSON lisible (jamais le HTML 'Internal Server Error')."""
+    return JSONResponse(status_code=500, content={"detail": f"Erreur serveur : {exc}"})
+
+
 def ctx(request: Request, **extra) -> dict:
     user = security.current_user(request)
     return {"request": request, "user": user, **extra}
@@ -138,24 +144,29 @@ async def onboarding(request: Request):
     activity = form.get("activity", "")
     wants = form.get("wants", "")
 
+    n_keys = conn.execute("SELECT COUNT(*) FROM api_keys WHERE active = 1").fetchone()[0]
+    if n_keys == 0:
+        raise HTTPException(
+            400,
+            "Aucune clé Agnes configurée : l'IA ne peut pas encore créer ton espace. "
+            "Va dans Admin → Clés API, ajoute au moins une clé, puis reviens ici.",
+        )
+
     profile = {"identite": identity, "activite": activity, "objectifs": wants}
-    plan_raw = await dispatcher.chat([
-        {"role": "system", "content": "Tu configures l'espace de travail VOANH 2027 d'un"
-         " nouvel utilisateur. Réponds UNIQUEMENT en JSON :"
-         ' {"drawer": "nom du tiroir principal", "drawer_desc": "description",'
-         ' "agents": [{"name": "...", "role": "worker|master|critic", "persona": "..."}],'
-         ' "widgets": ["..."], "greeting": "message daccueil court"}'
-         " — 2 à 4 agents adaptés à son activité."},
-        {"role": "user", "content": f"Qui : {identity}\nActivité : {activity}\nObjectifs : {wants}"},
-    ], max_tokens=700)
     try:
+        plan_raw = await dispatcher.chat([
+            {"role": "system", "content": "Tu configures l'espace de travail VOANH 2027 d'un"
+             " nouvel utilisateur. Réponds UNIQUEMENT en JSON :"
+             ' {"drawer": "nom du tiroir principal", "drawer_desc": "description",'
+             ' "agents": [{"name": "...", "role": "worker|master|critic", "persona": "..."}],'
+             ' "widgets": ["..."], "greeting": "message daccueil court"}'
+             " — 2 à 4 agents adaptés à son activité."},
+            {"role": "user", "content": f"Qui : {identity}\nActivité : {activity}\nObjectifs : {wants}"},
+        ], max_tokens=700)
         s, e = plan_raw.find("{"), plan_raw.rfind("}")
         plan = json.loads(plan_raw[s:e + 1])
-    except (ValueError, TypeError):
-        plan = {"drawer": "Principal", "drawer_desc": activity,
-                "agents": [{"name": "VOANH", "role": "master",
-                            "persona": "assistant principal"}],
-                "widgets": [], "greeting": "Espace prêt."}
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(502, f"L'IA n'a pas répondu : {exc}")
 
     cur = conn.execute(
         "INSERT INTO drawers(user_id, name, description) VALUES (?, ?, ?)",

@@ -5,6 +5,7 @@
   <div class="hud-panel wide">
     <h1 class="glitch" data-text="INITIALISATION">INITIALISATION</h1>
     <p class="muted center">L'IA va créer ton espace dédié : tiroirs, agents, stats.</p>
+    <p class="muted center small">⚠️ Nécessite au moins 1 clé Agnes : <a href="/admin">Admin → Clés API</a></p>
     <form id="onb-form" class="hud-form">
       <label>Qui es-tu ?<textarea name="identity" required placeholder="Ex : Laurent, 42 ans, créateur…"></textarea></label>
       <label>Que fais-tu ?<textarea name="activity" required placeholder="Ex : créateur TikTok 200k abonnés, NFT, IA, art numérique…"></textarea></label>
@@ -26,8 +27,12 @@ document.getElementById('onb-form').onsubmit=async e=>{
   const body={identity:fd.get('identity'),activity:fd.get('activity'),wants:fd.get('wants')};
   try{
     const res=await fetch('/api/onboarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok){
+      let msg='Erreur '+res.status;
+      try{ const j=await res.json(); msg=j.detail||msg; }catch(e){ msg=await res.text(); }
+      throw new Error(msg);
+    }
     const j=await res.json();
-    if(!res.ok) throw new Error(j.detail||'Erreur');
     const box=document.getElementById('onb-result');
     box.classList.remove('hidden');
     box.innerHTML=`<h3 class="ok-c">✅ ${j.plan.greeting||'Espace généré'}</h3>

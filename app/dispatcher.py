@@ -136,6 +136,11 @@ class Dispatcher:
 
     async def _attempt_all(self, kind: str, build_payload, url: str,
                            timeout: float) -> dict:
+        await self.refresh_keys()
+        if not self.states:
+            raise RuntimeError(
+                "Aucune clé Agnes active — ajoutez vos clés dans l'Admin (page /admin)."
+            )
         errors: list[str] = []
         tried: set[int] = set()
         for _ in range(config.MAX_QUEUE_ATTEMPTS):
