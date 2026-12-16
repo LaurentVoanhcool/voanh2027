@@ -7,8 +7,28 @@ REM ================================================================
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
+REM PYTHONPATH explicite : garantit que le package 'app' est importable
+REM quel que soit le shell, le raccourci ou la config de l'utilisateur.
+set "PYTHONPATH=%~dp0"
 title VOANH 2027 - Systeme multi-agents de Laurent Voanh
 set "PY="
+
+if not exist "%~dp0app\main.py" (
+  echo.
+  echo   [X] Fichiers du projet incomplets : le dossier 'app\' est introuvable dans
+  echo       %~dp0
+  echo.
+  echo   Cause probable : telechargement de la branche 'main' ^(qui ne contient que
+  echo   le README^) au lieu de la branche complete du projet.
+  echo.
+  echo   Solution :
+  echo     git clone -b vibe/voanh2027-core-f3db90 https://github.com/LaurentVoanhcool/voanh2027.git
+  echo     ^(ou telechargez le ZIP de la pull request #1, pas de 'main'^)
+  echo.
+  pause
+  exit /b 1
+)
+
 
 goto :banner_start
 
@@ -140,6 +160,11 @@ echo   │    [HAL] "Elle sera construite par l'IA, affinée par        │
 echo   │          Laurent. Je ne la couperai pas cette fois."        │
 echo   └────────────────────────────────────────────────────────────┘
 "%VPY%" -m app.bootstrap
+if errorlevel 1 (
+  echo   [X] Echec de l'initialisation de la base. Lisez l'erreur ci-dessus.
+  pause
+  exit /b 1
+)
 echo   [OK] Base prete : data\voanh2027.db
 
 REM ================================================================
@@ -167,4 +192,9 @@ echo   ║   "Daisy, Daisy, give me your API key do..." — HAL (calme)   ║
 echo   ╚══════════════════════════════════════════════════════════════╝
 echo.
 "%VPY%" -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+if errorlevel 1 (
+  echo.
+  echo   [X] Le serveur ne s'est pas lance. Lisez l'erreur ci-dessus.
+  echo   [X] HAL suggere : verifiez que le dossier 'app' est present et complet.
+)
 pause
