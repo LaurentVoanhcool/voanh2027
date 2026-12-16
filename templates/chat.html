@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Chat{% endblock %}
+{% block nav_chat %}active{% endblock %}
+{% block body %}
+<div class="chat-layout">
+  <section class="chat-col">
+    <div class="hud-panel chat-head">
+      <select id="drawer-select" class="hud-select"></select>
+      <button class="btn sm ghost" onclick="newDrawer()"><i class="ti ti-folder-plus"></i> Tiroir</button>
+      <select id="pattern-select" class="hud-select">
+        <option value="single">Simple</option>
+        <option value="debate">Débat</option>
+        <option value="pipeline">Pipeline</option>
+        <option value="jury">Jury / vote</option>
+        <option value="parallel">Parallèle</option>
+        <option value="voanh">Pipeline VOANH</option>
+      </select>
+      <select id="preset-select" class="hud-select"><option value="">Preset…</option></select>
+      <button class="btn sm ghost" onclick="learn()" title="Extraire des leçons de cette conversation"><i class="ti ti-brain"></i> Apprendre</button>
+    </div>
+    <div id="messages" class="messages"></div>
+    <form id="chat-form" class="chat-input">
+      <textarea id="chat-text" rows="2" placeholder="Message… (Entrée pour envoyer)"></textarea>
+      <button class="btn primary" id="send-btn" type="submit"><i class="ti ti-send"></i></button>
+    </form>
+  </section>
+  <aside class="side-col hud-panel">
+    <h2 class="panel-title"><i class="ti ti-user-circle"></i> Utilisateur</h2>
+    <div id="side-user" class="side-block">—</div>
+    <h2 class="panel-title"><i class="ti ti-robot"></i> IA</h2>
+    <div id="side-ai" class="side-block">—</div>
+    <h2 class="panel-title"><i class="ti ti-heart-handshake"></i> Relation</h2>
+    <canvas id="rel-chart" height="110"></canvas>
+    <div id="side-rel" class="side-block">—</div>
+    <h2 class="panel-title"><i class="ti ti-components"></i> Blocs rapides</h2>
+    <div id="side-blocks" class="side-block"></div>
+    <h2 class="panel-title"><i class="ti ti-brain"></i> Mémoire du tiroir</h2>
+    <div id="side-memory" class="side-block small">—</div>
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/chat.js"></script>{% endblock %}

@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Connexion{% endblock %}
+{% block body %}
+<div class="auth-wrap">
+  <div class="hud-panel auth-panel">
+    <div class="auth-logo"><i class="ti ti-cpu"></i></div>
+    <h1 class="glitch" data-text="VOANH 2027">VOANH 2027</h1>
+    <p class="muted center">Système multi-agents · Laurent Voanh Industries</p>
+    <div class="tabs">
+      <button class="tab active" data-tab="login">Connexion</button>
+      <button class="tab" data-tab="register">Inscription</button>
+    </div>
+    <form id="login-form" class="hud-form">
+      <label>Pseudo ou email<input name="username" required autocomplete="username"></label>
+      <label>Mot de passe<input name="password" type="password" required autocomplete="current-password"></label>
+      <button class="btn primary wide" type="submit"><i class="ti ti-bolt"></i> Accès terminal</button>
+      <p class="err" id="login-err"></p>
+    </form>
+    <form id="register-form" class="hud-form hidden">
+      <label>Pseudo<input name="username" required minlength="2" autocomplete="username"></label>
+      <label>Email <span class="muted">(optionnel)</span><input name="email" type="email" autocomplete="email"></label>
+      <label>Mot de passe<input name="password" type="password" required minlength="4" autocomplete="new-password"></label>
+      <button class="btn primary wide" type="submit"><i class="ti ti-user-plus"></i> Créer mon accès</button>
+      <p class="err" id="register-err"></p>
+    </form>
+    <p class="center muted small">« Je suis désolé, Laurent. Je crains de ne pas pouvoir faire ça… avant que tu me réinitialises. » — HAL 9000, réparé par les lois d'Asimov.</p>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active');
+  document.getElementById('login-form').classList.toggle('hidden', b.dataset.tab!=='login');
+  document.getElementById('register-form').classList.toggle('hidden', b.dataset.tab!=='register');
+});
+async function post(url, form, errEl){
+  const fd=new FormData(form);
+  const res=await fetch(url,{method:'POST',body:fd});
+  if(res.ok){ location.href='/'; return; }
+  const j=await res.json().catch(()=>({detail:'Erreur'}));
+  errEl.textContent=j.detail||'Erreur';
+}
+document.getElementById('login-form').onsubmit=e=>{e.preventDefault(); post('/api/login', e.target, document.getElementById('login-err'));};
+document.getElementById('register-form').onsubmit=e=>{e.preventDefault(); post('/api/register', e.target, document.getElementById('register-err'));};
+</script>
+{% endblock %}

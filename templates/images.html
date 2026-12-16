@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Images{% endblock %}
+{% block nav_img %}active{% endblock %}
+{% block body %}
+<h1 class="page-title"><i class="ti ti-photo"></i> Forge d'images</h1>
+<div class="hud-panel">
+  <form id="img-form" class="hud-form row">
+    <label class="grow">Prompt<textarea name="prompt" rows="2" required placeholder="Décris la scène…"></textarea></label>
+    <label>Style<select name="style" class="hud-select">
+      <option value="">Aucun</option>
+      {% for s in styles %}<option value="{{ s.slug }}">{{ s.name }}</option>{% endfor %}
+    </select></label>
+    <label>Taille<select name="size" class="hud-select">
+      <option>1024x1024</option><option>1024x1792</option><option>1792x1024</option>
+    </select></label>
+    <label>Quantité<input name="total" type="number" value="1" min="1" max="400"></label>
+    <button class="btn primary" id="img-btn" type="submit"><i class="ti ti-sparkles"></i> Générer</button>
+  </form>
+  <div id="img-progress" class="progress hidden"><div class="bar" id="img-bar"></div><span id="img-ptext"></span></div>
+</div>
+<div class="hud-panel">
+  <h2 class="panel-title">Galerie (pagination locale)</h2>
+  <div id="gallery" class="gallery"></div>
+  <div class="pager" id="pager"></div>
+</div>
+<template id="img-card-tpl">
+  <figure class="img-card">
+    <img loading="lazy" alt="">
+    <figcaption>
+      <div class="img-prompt small"></div>
+      <div class="row gap">
+        <button class="btn sm ghost re-prompt"><i class="ti ti-edit"></i> Re-prompt</button>
+        <button class="btn sm ghost regen"><i class="ti ti-refresh"></i> Régénérer</button>
+        <a class="btn sm ghost dl" download><i class="ti ti-download"></i></a>
+      </div>
+    </figcaption>
+  </figure>
+</template>
+{% endblock %}
+{% block scripts %}<script src="/static/js/images.js"></script>{% endblock %}

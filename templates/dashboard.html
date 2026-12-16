@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% block nav_dash %}active{% endblock %}
+{% block body %}
+<h1 class="page-title"><i class="ti ti-chart-histogram"></i> Tableau de bord expert</h1>
+<div class="stat-grid">
+  <div class="hud-panel stat"><span class="stat-value" id="st-req">…</span><span class="stat-label">Requêtes</span></div>
+  <div class="hud-panel stat"><span class="stat-value" id="st-ok">…</span><span class="stat-label">Succès</span></div>
+  <div class="hud-panel stat"><span class="stat-value" id="st-lat">…</span><span class="stat-label">Latence moy.</span></div>
+  <div class="hud-panel stat"><span class="stat-value" id="st-tok">…</span><span class="stat-label">Tokens</span></div>
+  <div class="hud-panel stat"><span class="stat-value" id="st-img">…</span><span class="stat-label">Images</span></div>
+</div>
+<div class="dash-grid">
+  <div class="hud-panel"><h2 class="panel-title">Activité (14 jours)</h2><canvas id="chart-daily" height="180"></canvas></div>
+  <div class="hud-panel"><h2 class="panel-title">Par modèle</h2><canvas id="chart-models" height="180"></canvas></div>
+</div>
+<div class="hud-panel">
+  <h2 class="panel-title"><i class="ti ti-key"></i> État des clés (pool dispatcher)</h2>
+  <div class="table-wrap"><table id="keys-table"><thead>
+    <tr><th>#</th><th>Label</th><th>Active</th><th>Requêtes</th><th>OK</th><th>KO</th><th>Tokens</th><th>Images</th><th>Charge</th><th>État</th></tr>
+  </thead><tbody></tbody></table></div>
+</div>
+<div class="hud-panel">
+  <h2 class="panel-title"><i class="ti ti-dna"></i> Journal d'évolution de l'IA</h2>
+  <div id="evolution" class="evo-list small">—</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/dashboard.js"></script>{% endblock %}

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block nav_admin %}active{% endblock %}
+{% block body %}
+<h1 class="page-title"><i class="ti ti-shield-lock"></i> Administration — tout est paramétrable</h1>
+<div class="dash-grid">
+  <div class="hud-panel">
+    <h2 class="panel-title"><i class="ti ti-key"></i> Clés API (max 10)</h2>
+    <form id="key-form" class="hud-form row">
+      <label class="grow">Clé<input name="api_key" required placeholder="sk-…"></label>
+      <label>Label<input name="label" placeholder="Compte 1"></label>
+      <button class="btn primary" type="submit"><i class="ti ti-plus"></i> Ajouter</button>
+    </form>
+    <div class="table-wrap"><table id="keys-table"><thead>
+      <tr><th>#</th><th>Label</th><th>Active</th><th>Req.</th><th>OK</th><th>KO</th><th>Quarantaine</th><th>Actions</th></tr>
+    </thead><tbody></tbody></table></div>
+  </div>
+  <div class="hud-panel">
+    <h2 class="panel-title"><i class="ti ti-adjustments"></i> Paramètres</h2>
+    <form id="settings-form" class="settings-grid"></form>
+    <button class="btn primary" id="settings-save"><i class="ti ti-device-floppy"></i> Enregistrer</button>
+  </div>
+</div>
+<div class="hud-panel">
+  <h2 class="panel-title"><i class="ti ti-users"></i> Membres</h2>
+  <div class="table-wrap"><table id="users-table"><thead>
+    <tr><th>#</th><th>Pseudo</th><th>Email</th><th>Rôle</th><th>Onboarding</th><th>Créé</th></tr>
+  </thead><tbody></tbody></table></div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/admin.js"></script>{% endblock %}

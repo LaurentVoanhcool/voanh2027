@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Initialisation{% endblock %}
+{% block body %}
+<div class="auth-wrap">
+  <div class="hud-panel wide">
+    <h1 class="glitch" data-text="INITIALISATION">INITIALISATION</h1>
+    <p class="muted center">L'IA va créer ton espace dédié : tiroirs, agents, stats.</p>
+    <form id="onb-form" class="hud-form">
+      <label>Qui es-tu ?<textarea name="identity" required placeholder="Ex : Laurent, 42 ans, créateur…"></textarea></label>
+      <label>Que fais-tu ?<textarea name="activity" required placeholder="Ex : créateur TikTok 200k abonnés, NFT, IA, art numérique…"></textarea></label>
+      <label>Que veux-tu ?<textarea name="wants" required placeholder="Ex : générer du contenu en masse, gérer mes campagnes, coder plus vite…"></textarea></label>
+      <button class="btn primary wide" type="submit" id="onb-btn"><i class="ti ti-wand"></i> Générer mon espace</button>
+      <p class="err" id="onb-err"></p>
+    </form>
+    <div id="onb-result" class="hidden"></div>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+document.getElementById('onb-form').onsubmit=async e=>{
+  e.preventDefault();
+  const btn=document.getElementById('onb-btn'); loaderOn(btn);
+  document.getElementById('onb-err').textContent='';
+  const fd=new FormData(e.target);
+  const body={identity:fd.get('identity'),activity:fd.get('activity'),wants:fd.get('wants')};
+  try{
+    const res=await fetch('/api/onboarding',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await res.json();
+    if(!res.ok) throw new Error(j.detail||'Erreur');
+    const box=document.getElementById('onb-result');
+    box.classList.remove('hidden');
+    box.innerHTML=`<h3 class="ok-c">✅ ${j.plan.greeting||'Espace généré'}</h3>
+      <p><b>Tiroir :</b> ${j.plan.drawer}</p>
+      <p><b>Agents :</b></p><ul>${(j.plan.agents||[]).map(a=>`<li>${a.name} — ${a.persona||a.role}</li>`).join('')}</ul>`;
+    setTimeout(()=>location.href='/', 2500);
+  }catch(err){ document.getElementById('onb-err').textContent=err.message; }
+  loaderOff(btn);
+};
+</script>
+{% endblock %}
