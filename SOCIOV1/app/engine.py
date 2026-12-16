@@ -171,6 +171,35 @@ async def _sources(campaign_id: int) -> None:
     await sources.gather(campaign_id, question)
 
 
+async def _research(campaign_id: int) -> None:
+    """Protocole recherche : DOCUMENTALISTE (mots-clés) → leech ciblé →
+    CHEF DU SERVICE DOCUMENTATION (brief factuel injecté partout)."""
+    _phase(campaign_id, "recherche web")
+    camp = _camp(campaign_id)
+    raw = await _llm(campaign_id, "DOCUMENTALISTE", [
+        {"role": "system", "content": agents.RECHERCHE_MOTS_CLES.format(
+            count=config.RESEARCH_QUERIES)},
+        {"role": "user", "content": f"QUESTION : {camp['question']}"}],
+        max_tokens=500, temperature=0.6)
+    data = extract_json(raw) or {}
+    queries = [q for q in (data.get("queries") or []) if isinstance(q, str)][:config.RESEARCH_QUERIES]
+    if queries:
+        await sources.gather(campaign_id, camp["question"], sub_queries=queries)
+    docs = db().execute(
+        "SELECT kind, title, body FROM sources WHERE campaign_id = ?"
+        " ORDER BY id LIMIT 60", (campaign_id,)).fetchall()
+    corpus = "\n".join(f"[{r['kind']}] {r['title']} — {r['body'][:250]}"
+                       for r in docs) or "(aucun document récupéré)"
+    raw = await _llm(campaign_id, "SERVICE DOCUMENTATION", [
+        {"role": "system", "content": agents.SYNTHESE_RECHERCHE},
+        {"role": "user", "content":
+            f"QUESTION : {camp['question']}\n\nDOCUMENTS BRUTS :\n{corpus}"}],
+        max_tokens=1400, temperature=0.4)
+    _set(campaign_id, research=raw[:6000])
+    log_event(campaign_id, "SERVICE DOCUMENTATION",
+              f"Brief de recherche produit ({len(docs)} documents analysés)", "ok")
+
+
 async def _plan(campaign_id: int) -> None:
     _phase(campaign_id, "planification")
     camp = _camp(campaign_id)
@@ -285,10 +314,12 @@ async def _produce_one(campaign_id: int, words: int, expert: dict, key,
     conn.commit()
     log_event(campaign_id, expert["name"], f"Écrit le texte n°{n} : {item['title']}")
 
-    content = await _llm(campaign_id, expert["name"], [
-        {"role": "system", "content": agents.EXPERT.format(
+    def system_prompt(retry_reason: str = "") -> str:
+        return agents.EXPERT.format(
             name=expert["name"], domain=expert["domain"], n=n,
-            question=camp["question"], variables=_vars(campaign_id),
+            question=camp["question"],
+            research=camp.get("research") or "(brief indisponible : prudence factuelle)",
+            variables=_vars(campaign_id),
             title=item["title"], angle=item["angle"],
             subquestion=item["subquestion"] or item["angle"],
             prev_n=prev_item["n"] if prev_item else "—",
@@ -305,8 +336,30 @@ async def _produce_one(campaign_id: int, words: int, expert: dict, key,
             docs=_docs_view(campaign_id, item["title"]),
             contrat=camp["allocation"] or "(contrat standard)",
             bible=camp["style_bible"] or "(bible standard)",
-            words=words, rules=config.ANTI_STYLE_RULES, fewshot=config.FEWSHOT)}],
-        max_tokens=2000, key=key, temperature=0.85)
+            min_words=config.MIN_WORDS,
+            rules=config.ANTI_STYLE_RULES, fewshot=config.FEWSHOT) + retry_reason
+
+    content = await _llm(campaign_id, expert["name"], [
+        {"role": "system", "content": system_prompt()}],
+        max_tokens=2600, key=key, temperature=0.85)
+
+    def refused(text: str) -> bool:
+        low = text.lower()
+        return (len(text.split()) < config.MIN_WORDS
+                or any(m in low for m in config.REFUSAL_MARKERS))
+
+    for retry in range(2):
+        if not refused(content):
+            break
+        other_keys = [k for k in await dispatcher.refresh() if k.key_id != key.key_id]
+        alt = other_keys[retry % len(other_keys)] if other_keys else key
+        reason = ("CONSIGNE IMPÉRATIVE : ta réponse précédente a été rejetée "
+                  f"({content[:80]}…). Produis l'article complet, {config.MIN_WORDS} mots minimum.")
+        log_event(campaign_id, expert["name"],
+                  f"Réponse rejetée (refus ou trop courte), nouvelle tentative sur autre clé", "warn")
+        content = await _llm(campaign_id, expert["name"], [
+            {"role": "system", "content": system_prompt(reason)}],
+            max_tokens=2600, key=alt, temperature=0.9)
 
     verdict = {}
     for attempt in (1, 2):
@@ -321,7 +374,12 @@ async def _produce_one(campaign_id: int, words: int, expert: dict, key,
             verdict = extract_json(raw) or {}
         except Exception as exc:  # noqa: BLE001
             log_event(campaign_id, "COMITÉ DE LECTURE", f"Indisponible : {exc}", "warn")
-            verdict = {"total": 7, "verdict": "ok", "reason": "", "coquilles": "non"}
+            verdict = {"total": 6, "verdict": "ok", "reason": "évaluation indisponible",
+                       "coquilles": "non"}
+            break
+        if not isinstance(verdict, dict) or "total" not in verdict:
+            verdict = {"total": 6, "verdict": "ok",
+                       "reason": "évaluation illisible — score neutre", "coquilles": "non"}
             break
         total = float(verdict.get("total") or 0)
         if (total >= config.REWRITE_THRESHOLD and verdict.get("coquilles") != "oui") or attempt == 2:
@@ -338,6 +396,10 @@ async def _produce_one(campaign_id: int, words: int, expert: dict, key,
         verdict = {}
 
     total = float(verdict.get("total") or 0)
+    if total <= 0 and len(content.split()) >= config.MIN_WORDS:
+        total = 5.0
+        verdict["total"] = 5
+        verdict["reason"] = verdict.get("reason") or "score illisible — score neutre, article conservé"
     subscores = json.dumps(verdict.get("scores", {}), ensure_ascii=False)
     content = typo.fix(content)
     sig = minhash.signature(content)
@@ -536,6 +598,7 @@ async def _run(campaign_id: int) -> None:
         if phase == "recrutement":
             await _recruit(campaign_id)
             await _sources(campaign_id)
+            await _research(campaign_id)
             _ask_qcm(campaign_id, "qcm1")
             return
         if phase == "planification":
@@ -553,7 +616,22 @@ async def _run(campaign_id: int) -> None:
             await _audit(campaign_id)
             _ask_qcm(campaign_id, "qcm3")
             return
-        if phase == "assemblage":
+        if phase == "illustration":
+            from . import images
+            camp = _camp(campaign_id)
+            sections = db().execute(
+                "SELECT DISTINCT section_type FROM outline WHERE campaign_id = ?"
+                " ORDER BY n", (campaign_id,)).fetchall()
+            briefs = [("couverture", agents.PROMPT_IMAGE_COUVERTURE.format(
+                question=camp["question"]))]
+            for r in sections:
+                briefs.append((r["section_type"], agents.PROMPT_IMAGE_SECTION.format(
+                    section=r["section_type"], question=camp["question"],
+                    intro=r["section_type"])))
+            await images.generate(campaign_id, briefs)
+            _phase(campaign_id, "assemblage")
+            # enchaîne directement l'assemblage dans la même tâche
+        if phase in ("illustration", "assemblage"):
             from . import revue
             await revue.build(campaign_id, _llm)
             return

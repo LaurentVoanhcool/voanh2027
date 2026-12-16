@@ -39,8 +39,17 @@ CREATE TABLE IF NOT EXISTS campaigns (
     titre_revue TEXT,
     edito TEXT,
     audit TEXT,
+    research TEXT,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS images (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id),
+    section TEXT NOT NULL DEFAULT 'couverture',
+    path TEXT NOT NULL,
+    prompt TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS experts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -140,6 +149,10 @@ def connect() -> sqlite3.Connection:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        try:
+            conn.execute("ALTER TABLE campaigns ADD COLUMN research TEXT")
+        except sqlite3.OperationalError:
+            pass
         conn.commit()
         _local.conn = conn
     return conn

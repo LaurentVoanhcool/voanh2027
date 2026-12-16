@@ -1,40 +1,55 @@
 {% extends "base.html" %}
-{% block title %}{{ camp.titre_revue or 'SOCIOV1' }}{% endblock %}
-{% block content %}
-<article class="revue">
-  <header>
-    <p class="revue-brand">SOCIOV1 — revue de recherche du comité multi-agents</p>
-    <h1>{{ camp.titre_revue or "Numéro en préparation" }}</h1>
-    <p class="chapo">{{ camp.question }}</p>
-    <p class="meta">Comité : {% for e in [] %}{% endfor %}10 experts recrutés par l'IA ·
-    {{ sections.values() | map('length') | sum }} articles validés</p>
-  </header>
-  {% if edito %}
-  <section class="edito">
-    <h2>Édito</h2>
-    <p>{{ edito }}</p>
-  </section>
-  {% endif %}
-  {% for stype, items in sections.items() %}
-  <section>
-    <h2>{{ stype }}</h2>
-    {% if intros.get(stype) %}<p class="chapo">{{ intros[stype] }}</p>{% endif %}
-    {% for item in items %}
-    <article>
-      <h3>{{ item.n }}. {{ item.title }}</h3>
-      <p class="meta">{{ item.expert }} — {{ item.score }}/10
-      {% if item.flagged %}· ⚠ signalé pour revue humaine{% endif %}</p>
-      <p>{{ item.summary }}</p>
-    </article>
-    {% endfor %}
-  </section>
+{% block title %}{{ camp.titre_revue or 'SOCIOV1' }} — Revue{% endblock %}
+{% block body %}
+<header class="cover">
+  {% if imgs.couverture %}<img class="cover-img" src="/media/{{ imgs.couverture }}" alt="couverture">{% endif %}
+  <div class="cover-overlay"></div>
+  <div class="cover-text">
+    <div class="cover-kicker">SOCIOV1 · Revue du comité multi-agents</div>
+    <h1>{{ camp.titre_revue }}</h1>
+    {% if une %}<p class="une">{{ une }}</p>{% endif %}
+    <div class="cover-meta">{{ question }}</div>
+  </div>
+</header>
+
+{% if edito %}
+<section class="edito">
+  <h2>Édito</h2>
+  <p>{{ edito }}</p>
+</section>
+{% endif %}
+
+{% for stype, items in sections.items() %}
+<section class="rubrique">
+  <div class="rubrique-head">
+    {% if imgs[stype] %}<img class="rubrique-img" src="/media/{{ imgs[stype] }}" alt="{{ stype }}">{% endif %}
+    <div>
+      <h2>{{ stype }}</h2>
+      {% if intros[stype] %}<p class="rubrique-intro">{{ intros[stype] }}</p>{% endif %}
+    </div>
+  </div>
+
+  {% for it in items %}
+  <article class="article {{ 'flagged' if it.flagged }}">
+    <div class="article-head">
+      <span class="article-n">{{ it.n }}</span>
+      <h3>{{ it.title }}</h3>
+      <div class="byline">{{ it.expert }} — {{ it.score }}/10{% if it.flagged %} · contrôle humain{% endif %}</div>
+    </div>
+    <div class="article-body">
+      {% set paras = (it.body or '').split('\n\n') %}
+      {% for p in paras[:1] %}<p class="lead">{{ p }}</p>{% endfor %}
+      {% for p in paras[1:] %}<p>{{ p }}</p>{% endfor %}
+    </div>
+  </article>
   {% endfor %}
-  <footer class="credits">
-    <p>Comité de rédaction : les experts ci-dessus, recrutés automatiquement par le
-    RECRUTEUR de SOCIOV1. Sources libres consultées : DuckDuckGo, arXiv, PubMed,
-    Wikipédia, Crossref. Fact-check par lots, audit MinHash anti-redondance,
-    comité de lecture à grille. <a href="/export/{{ camp.id }}.html">Export HTML</a> ·
-    <a href="/export/{{ camp.id }}.md">Export Markdown</a></p>
-  </footer>
-</article>
+</section>
+{% endfor %}
+
+<footer class="colophon">
+  <p>Comité de rédaction : experts recrutés par le RECRUTEUR de SOCIOV1 ·
+     Recherche : DuckDuckGo, arXiv, PubMed, Wikipédia, Crossref ·
+     Fact-check par lots, audit anti-redondance MinHash, comité de lecture à grille ·
+     Illustrations générées par IA.</p>
+</footer>
 {% endblock %}
