@@ -9,7 +9,14 @@ travailler en direct (AJAX, HUD cyberpunk).
 
 ## Lancer (Windows)
 
-Double-cliquer `sociov1.bat` : venv, dépendances, serveur, navigateur.
+Deux façons :
+
+1. **Tu ne télécharges que `sociov1.bat`** (dans un dossier vide de préférence) :
+   double-clique dessus, il installe tout lui-même — téléchargement du dossier
+   SOCIOV1 depuis GitHub, venv, dépendances, serveur, navigateur. Relancer
+   ensuite le même fichier suffit.
+2. **Repo complet** : double-cliquer `sociov1.bat` à la racine de `SOCIOV1/`.
+
 Serveur : http://127.0.0.1:8601
 
 ## Première étape
