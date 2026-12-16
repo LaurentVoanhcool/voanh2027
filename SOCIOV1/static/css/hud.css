@@ -166,3 +166,9 @@ button.danger { border-color: var(--err); color: var(--err); }
 .article-body p { line-height: 1.75; text-align: justify; margin: .5rem 0; }
 .article-body .lead::first-letter { font-size: 2.6em; float: left; line-height: .85; padding-right: .08em; color: var(--cyan); font-weight: 700; }
 .colophon { border-top: 1px solid var(--line); margin-top: 2rem; padding-top: 1rem; color: var(--dim); font-size: .8rem; line-height: 1.6; }
+.sources { margin-bottom: 1rem; }
+.sources h2 { color: var(--cyan); font-size: 1rem; text-transform: uppercase; letter-spacing: .08em; }
+.sources-list { padding-left: 1.4rem; margin: .5rem 0 0; }
+.sources-list li { margin: .25rem 0; overflow-wrap: anywhere; }
+.sources-list a { color: var(--cyan); }
+.src-kind { color: var(--dim); font-size: .72rem; }

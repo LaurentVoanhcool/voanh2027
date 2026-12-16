@@ -47,6 +47,18 @@
 {% endfor %}
 
 <footer class="colophon">
+  {% if sources %}
+  <section class="sources">
+    <h2>Sources consultées</h2>
+    <ol class="sources-list">
+      {% for s in sources %}
+      <li><span class="src-kind">[{{ s.kind }}]</span>
+        {% if s.url %}<a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.title }}</a>
+        {% else %}{{ s.title }}{% endif %}</li>
+      {% endfor %}
+    </ol>
+  </section>
+  {% endif %}
   <p>Comité de rédaction : experts recrutés par le RECRUTEUR de SOCIOV1 ·
      Recherche : DuckDuckGo, arXiv, PubMed, Wikipédia, Crossref ·
      Fact-check par lots, audit anti-redondance MinHash, comité de lecture à grille ·

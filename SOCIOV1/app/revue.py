@@ -41,6 +41,8 @@ async def build(campaign_id: int, llm) -> None:
         {"role": "system", "content": agents.EDITEUR.format(
             question=camp["question"], done=done, sections=section_summary,
             format_livre=variables.get("format_livre", "Dossier de revue"),
+            titre_choice=variables.get("titre_choice",
+                                       "au choix de l'éditeur"),
             research=(camp.get("research") or "")[:3000],
             section_1=section_keys[0], section_2=section_keys[1])}],
         max_tokens=1800, temperature=0.7)
@@ -48,9 +50,6 @@ async def build(campaign_id: int, llm) -> None:
     data = extract_json(raw) or {}
     if not isinstance(data, dict):
         data = {}
-
-    if variables.get("titre_choice") and "proposé par l'éditeur" not in variables["titre_choice"]:
-        data["titre_revue"] = f"{variables['titre_choice']} — {data.get('titre_revue', '')}"
 
     db().execute(
         "UPDATE campaigns SET titre_revue = ?, edito = ?, status = 'done',"
@@ -64,6 +63,23 @@ async def build(campaign_id: int, llm) -> None:
     db().commit()
     log_event(campaign_id, "ÉDITEUR EN CHEF",
               f"Numéro publié : « {data.get('titre_revue', 'SOCIOV1')} »", "ok")
+
+
+def sources_for(campaign_id: int, limit: int = 40) -> list[dict]:
+    rows = db().execute(
+        "SELECT kind, title, url FROM sources WHERE campaign_id = ?"
+        " AND title != '' ORDER BY kind, id", (campaign_id,)).fetchall()
+    out, seen = [], set()
+    for r in rows:
+        key = (r["url"] or r["title"]).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"kind": r["kind"], "title": r["title"][:160],
+                    "url": r["url"]})
+        if len(out) >= limit:
+            break
+    return out
 
 
 def view(campaign_id: int) -> dict | None:
@@ -82,4 +98,5 @@ def view(campaign_id: int) -> dict | None:
             "edito": edito_data.get("edito", ""),
             "une": edito_data.get("une", ""),
             "intros": edito_data.get("intros", {}),
-            "imgs": images.for_campaign(campaign_id)}
+            "imgs": images.for_campaign(campaign_id),
+            "sources": sources_for(campaign_id)}

@@ -157,7 +157,8 @@ async def _recruit(campaign_id: int) -> None:
         conn.execute(
             "INSERT INTO experts(campaign_id, name, domain, angle, justification)"
             " VALUES (?, ?, ?, ?, ?)",
-            (campaign_id, str(e.get("name", ""))[:80],
+            (campaign_id,
+             str(e.get("name", "")).replace("_", " ").replace("  ", " ")[:80],
              str(e.get("domain", "libre"))[:60], str(e.get("angle", ""))[:300],
              str(e.get("justification", ""))[:300]))
     conn.commit()
