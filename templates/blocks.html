@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Blocs{% endblock %}
+{% block nav_blocks %}active{% endblock %}
+{% block body %}
+<h1 class="page-title"><i class="ti ti-components"></i> Blocs réutilisables</h1>
+<div class="hud-panel">
+  <form id="block-form" class="hud-form row">
+    <label>Nom<input name="name" required placeholder="landing_page"></label>
+    <label>Langue<select name="lang" class="hud-select"><option>html</option><option>css</option><option>php</option><option>python</option></select></label>
+    <label class="grow">Template ({{variables}})<textarea name="template" rows="6" required placeholder="<h1>{{titre}}</h1>&#10;<p>{{accroche}}</p>"></textarea></label>
+    <button class="btn primary" type="submit"><i class="ti ti-plus"></i> Créer</button>
+  </form>
+</div>
+<div class="hud-panel">
+  <h2 class="panel-title">Bibliothèque</h2>
+  <div class="table-wrap"><table id="blocks-table"><thead>
+    <tr><th>#</th><th>Nom</th><th>Langue</th><th>Variables</th><th>Actions</th></tr>
+  </thead><tbody></tbody></table></div>
+</div>
+<div id="block-detail" class="hud-panel hidden">
+  <h2 class="panel-title" id="bd-title">Bloc</h2>
+  <div class="hud-form row">
+    <label class="grow">Brief pour l'IA<input id="bd-brief" placeholder="Ex : landing pour dentist à Paris, tons bleus…"></label>
+    <button class="btn primary" id="bd-fill"><i class="ti ti-wand"></i> IA remplit les variables</button>
+    <button class="btn ghost" id="bd-test"><i class="ti ti-flask"></i> Test auto</button>
+  </div>
+  <pre id="bd-output" class="code-block"></pre>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/blocks.js"></script>{% endblock %}

@@ -1,0 +1,583 @@
+"""VOANH 2027 — application FastAPI (routes pages + API JSON)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from pathlib import Path
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from . import agents, blocks, bulk, config, security
+from .db import db, init_db
+from .dispatcher import dispatcher, key_stats_snapshot
+from .memory import build_context, extract_lessons, maybe_summarize
+
+BASE = Path(__file__).resolve().parent.parent
+config.ensure_dirs()
+templates = Jinja2Templates(directory=str(BASE / "templates"))
+
+app = FastAPI(title="VOANH 2027")
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+app.mount("/media", StaticFiles(directory=str(config.MEDIA_DIR)), name="media")
+
+
+@app.on_event("startup")
+def startup() -> None:
+    init_db()
+
+
+def ctx(request: Request, **extra) -> dict:
+    user = security.current_user(request)
+    return {"request": request, "user": user, **extra}
+
+
+# =====================================================================
+#  Pages
+# =====================================================================
+
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    user = security.current_user(request)
+    if not user:
+        return templates.TemplateResponse(request, "login.html", ctx(request))
+    if not user["onboarding_done"]:
+        return templates.TemplateResponse(request, "onboarding.html", ctx(request))
+    return templates.TemplateResponse(request, "chat.html", ctx(request))
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard_page(request: Request):
+    if not security.current_user(request):
+        return RedirectResponse("/", status_code=302)
+    return templates.TemplateResponse(request, "dashboard.html", ctx(request))
+
+
+@app.get("/images", response_class=HTMLResponse)
+def images_page(request: Request):
+    if not security.current_user(request):
+        return RedirectResponse("/", status_code=302)
+    conn = db()
+    styles = conn.execute("SELECT slug, name FROM image_styles WHERE active = 1").fetchall()
+    return templates.TemplateResponse(request, "images.html",
+                                      ctx(request, styles=[dict(s) for s in styles]))
+
+
+@app.get("/blocks", response_class=HTMLResponse)
+def blocks_page(request: Request):
+    if not security.current_user(request):
+        return RedirectResponse("/", status_code=302)
+    return templates.TemplateResponse(request, "blocks.html", ctx(request))
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(request: Request):
+    try:
+        security.require_admin(request)
+    except HTTPException:
+        return RedirectResponse("/", status_code=302)
+    return templates.TemplateResponse(request, "admin.html", ctx(request))
+
+
+# =====================================================================
+#  Auth + onboarding
+# =====================================================================
+
+@app.post("/api/register")
+def register(username: str = Form(...), password: str = Form(...),
+             email: str = Form("")):
+    conn = db()
+    if len(username) < 2 or len(password) < 4:
+        raise HTTPException(400, "Pseudo (2+) et mot de passe (4+) requis")
+    if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+        raise HTTPException(400, "Pseudo déjà pris")
+    role = "admin" if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] == 0 else "user"
+    cur = conn.execute(
+        "INSERT INTO users(username, email, password_hash, role) VALUES (?, ?, ?, ?)",
+        (username, email or None, security.hash_password(password), role),
+    )
+    conn.commit()
+    token = security.create_session(cur.lastrowid)
+    resp = JSONResponse({"ok": True, "username": username})
+    resp.set_cookie(security.SESSION_COOKIE, token, httponly=True, samesite="lax")
+    return resp
+
+
+@app.post("/api/login")
+def login(username: str = Form(...), password: str = Form(...)):
+    conn = db()
+    row = conn.execute("SELECT id, password_hash FROM users WHERE username = ? OR email = ?",
+                       (username, username)).fetchone()
+    if not row or not security.verify_password(password, row["password_hash"]):
+        raise HTTPException(401, "Identifiants invalides")
+    token = security.create_session(row["id"])
+    resp = JSONResponse({"ok": True})
+    resp.set_cookie(security.SESSION_COOKIE, token, httponly=True, samesite="lax")
+    return resp
+
+
+@app.post("/api/logout")
+def logout(request: Request):
+    token = request.cookies.get(security.SESSION_COOKIE)
+    if token:
+        security.destroy_session(token)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(security.SESSION_COOKIE)
+    return resp
+
+
+@app.post("/api/onboarding")
+async def onboarding(request: Request):
+    user = security.require_user(request)
+    form = await request.json()
+    conn = db()
+    identity = form.get("identity", "")
+    activity = form.get("activity", "")
+    wants = form.get("wants", "")
+
+    profile = {"identite": identity, "activite": activity, "objectifs": wants}
+    plan_raw = await dispatcher.chat([
+        {"role": "system", "content": "Tu configures l'espace de travail VOANH 2027 d'un"
+         " nouvel utilisateur. Réponds UNIQUEMENT en JSON :"
+         ' {"drawer": "nom du tiroir principal", "drawer_desc": "description",'
+         ' "agents": [{"name": "...", "role": "worker|master|critic", "persona": "..."}],'
+         ' "widgets": ["..."], "greeting": "message daccueil court"}'
+         " — 2 à 4 agents adaptés à son activité."},
+        {"role": "user", "content": f"Qui : {identity}\nActivité : {activity}\nObjectifs : {wants}"},
+    ], max_tokens=700)
+    try:
+        s, e = plan_raw.find("{"), plan_raw.rfind("}")
+        plan = json.loads(plan_raw[s:e + 1])
+    except (ValueError, TypeError):
+        plan = {"drawer": "Principal", "drawer_desc": activity,
+                "agents": [{"name": "VOANH", "role": "master",
+                            "persona": "assistant principal"}],
+                "widgets": [], "greeting": "Espace prêt."}
+
+    cur = conn.execute(
+        "INSERT INTO drawers(user_id, name, description) VALUES (?, ?, ?)",
+        (user["id"], plan.get("drawer", "Principal"), plan.get("drawer_desc", "")),
+    )
+    drawer_id = cur.lastrowid
+    for a in plan.get("agents", [])[:6]:
+        conn.execute(
+            "INSERT INTO agents(user_id, name, role, persona, drawer_id) VALUES (?, ?, ?, ?, ?)",
+            (user["id"], a.get("name", "Agent"), a.get("role", "worker"),
+             a.get("persona", ""), drawer_id),
+        )
+    conn.execute("UPDATE users SET profile_json = ?, onboarding_done = 1 WHERE id = ?",
+                 (json.dumps(profile, ensure_ascii=False), user["id"]))
+    conn.execute(
+        "INSERT INTO evolution_log(user_id, kind, content) VALUES (?, 'onboarding', ?)",
+        (user["id"], f"Espace créé : {plan.get('drawer', 'Principal')}"),
+    )
+    conn.commit()
+    return {"ok": True, "plan": plan, "drawer_id": drawer_id}
+
+
+# =====================================================================
+#  Chat + tiroirs
+# =====================================================================
+
+@app.get("/api/drawers")
+def list_drawers(request: Request):
+    user = security.require_user(request)
+    rows = db().execute(
+        "SELECT d.*, (SELECT COUNT(*) FROM messages m WHERE m.drawer_id = d.id) AS msg_count"
+        " FROM drawers d WHERE d.user_id = ? ORDER BY d.id", (user["id"],),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/drawers")
+async def create_drawer(request: Request):
+    user = security.require_user(request)
+    form = await request.json()
+    cur = db().execute(
+        "INSERT INTO drawers(user_id, name, description) VALUES (?, ?, ?)",
+        (user["id"], form.get("name", "Nouveau tiroir"), form.get("description", "")),
+    )
+    db().commit()
+    return {"ok": True, "id": cur.lastrowid}
+
+
+@app.get("/api/drawers/{drawer_id}/messages")
+def list_messages(drawer_id: int, request: Request):
+    user = security.require_user(request)
+    rows = db().execute(
+        "SELECT id, role, content, kind, meta_json, created_at FROM messages"
+        " WHERE drawer_id = ? ORDER BY id LIMIT 500", (drawer_id,),
+    ).fetchall()
+    drawer = db().execute("SELECT user_id FROM drawers WHERE id = ?", (drawer_id,)).fetchone()
+    if not drawer or drawer["user_id"] != user["id"]:
+        raise HTTPException(404, "Tiroir introuvable")
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/chat")
+async def chat(request: Request):
+    user = security.require_user(request)
+    form = await request.json()
+    drawer_id = int(form.get("drawer_id", 0))
+    message = (form.get("message") or "").strip()
+    pattern = form.get("pattern") or "single"
+    preset_slug = form.get("preset")
+    if not message:
+        raise HTTPException(400, "Message vide")
+
+    conn = db()
+    conn.execute("INSERT INTO messages(drawer_id, role, content) VALUES (?, 'user', ?)",
+                 (drawer_id, message))
+    conn.commit()
+
+    preset_config = None
+    if preset_slug:
+        row = conn.execute("SELECT config_json FROM presets WHERE category='agent' AND slug=?",
+                           (preset_slug,)).fetchone()
+        if row:
+            preset_config = json.loads(row["config_json"] or "{}")
+
+    if pattern in ("single",) and not preset_slug:
+        history = build_context(drawer_id, user["id"])
+        history.append({"role": "user", "content": message})
+        reply = await dispatcher.chat(history)
+        result = {"pattern": "single", "steps": [], "final": reply}
+    else:
+        result = await agents.run_pattern(user["id"], drawer_id, message, pattern,
+                                          preset_config)
+    reply = result.get("final") or result["steps"][-1]["output"]
+
+    conn.execute(
+        "INSERT INTO messages(drawer_id, role, content, kind, meta_json)"
+        " VALUES (?, 'assistant', ?, ?, ?)",
+        (drawer_id, reply, "text",
+         json.dumps({"pattern": result["pattern"], "steps": result.get("steps", [])},
+                    ensure_ascii=False)),
+    )
+    conn.commit()
+    asyncio.ensure_future(maybe_summarize(drawer_id))
+    return {"ok": True, "reply": reply, "pattern": result["pattern"],
+            "steps": result.get("steps", []), "avg_score": result.get("avg_score")}
+
+
+@app.post("/api/drawers/{drawer_id}/learn")
+async def learn(drawer_id: int, request: Request):
+    user = security.require_user(request)
+    lessons = await extract_lessons(drawer_id, user["id"])
+    return {"ok": True, "lessons": lessons}
+
+
+@app.get("/api/drawers/{drawer_id}/memory")
+def drawer_memory(drawer_id: int, request: Request):
+    user = security.require_user(request)
+    row = db().execute("SELECT summary, lessons_json FROM drawers WHERE id = ? AND user_id = ?",
+                       (drawer_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404)
+    try:
+        lessons = json.loads(row["lessons_json"] or "[]")
+    except ValueError:
+        lessons = []
+    return {"summary": row["summary"], "lessons": lessons}
+
+
+# =====================================================================
+#  Images (mono + bulk + re-prompt)
+# =====================================================================
+
+@app.post("/api/images/generate")
+async def generate_image(request: Request):
+    user = security.require_user(request)
+    form = await request.json()
+    prompt = (form.get("prompt") or "").strip()
+    style = form.get("style")
+    size = form.get("size", "1024x1024")
+    if not prompt:
+        raise HTTPException(400, "Prompt vide")
+    conn = db()
+    style_prompt = None
+    if style:
+        row = conn.execute("SELECT prompt FROM image_styles WHERE slug = ?", (style,)).fetchone()
+        style_prompt = row["prompt"] if row else None
+    final_prompt = bulk.build_prompt(prompt, style_prompt)
+    data, model = await dispatcher.image(final_prompt, size)
+    path = bulk.save_image_bytes(data)
+    conn.execute(
+        "INSERT INTO images(job_id, user_id, prompt, style_slug, model, file_path)"
+        " VALUES (NULL, ?, ?, ?, ?, ?)",
+        (user["id"], prompt, style, model, path),
+    )
+    conn.commit()
+    return {"ok": True, "url": "/" + path, "prompt": prompt, "style": style,
+            "final_prompt": final_prompt, "model": model}
+
+
+@app.post("/api/images/bulk")
+async def bulk_images(request: Request):
+    user = security.require_user(request)
+    form = await request.json()
+    prompt = (form.get("prompt") or "").strip()
+    total = min(int(form.get("total", 10)), config.get_int_setting(db(), "bulk_max_jobs", 400))
+    if not prompt or total < 1:
+        raise HTTPException(400, "Prompt et total requis")
+    cur = db().execute(
+        "INSERT INTO image_jobs(user_id, prompt, style_slug, size, total, status)"
+        " VALUES (?, ?, ?, ?, ?, 'pending')",
+        (user["id"], prompt, form.get("style"), form.get("size", "1024x1024"), total),
+    )
+    db().commit()
+    bulk.start_job(cur.lastrowid)
+    return {"ok": True, "job_id": cur.lastrowid}
+
+
+@app.get("/api/images/jobs")
+def list_jobs(request: Request):
+    user = security.require_user(request)
+    rows = db().execute(
+        "SELECT * FROM image_jobs WHERE user_id = ? ORDER BY id DESC LIMIT 50",
+        (user["id"],),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/images/gallery")
+def gallery(request: Request, page: int = 0, per_page: int = 24):
+    user = security.require_user(request)
+    conn = db()
+    total = conn.execute("SELECT COUNT(*) FROM images WHERE user_id = ?",
+                         (user["id"],)).fetchone()[0]
+    rows = conn.execute(
+        "SELECT id, prompt, style_slug, model, file_path, created_at FROM images"
+        " WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+        (user["id"], per_page, page * per_page),
+    ).fetchall()
+    return {"total": total, "pages": (total + per_page - 1) // per_page,
+            "page": page, "items": [dict(r) for r in rows]}
+
+
+@app.post("/api/images/{image_id}/regenerate")
+async def regenerate(image_id: int, request: Request):
+    """Re-questionnable : on reprend le prompt, on le change, on refait l'image."""
+    user = security.require_user(request)
+    form = await request.json()
+    new_prompt = (form.get("prompt") or "").strip()
+    row = db().execute("SELECT * FROM images WHERE id = ? AND user_id = ?",
+                       (image_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404)
+    prompt = new_prompt or row["prompt"]
+    conn = db()
+    style_prompt = None
+    if row["style_slug"]:
+        srow = conn.execute("SELECT prompt FROM image_styles WHERE slug = ?",
+                            (row["style_slug"],)).fetchone()
+        style_prompt = srow["prompt"] if srow else None
+    data, model = await dispatcher.image(bulk.build_prompt(prompt, style_prompt),
+                                         "1024x1024")
+    path = bulk.save_image_bytes(data)
+    conn.execute(
+        "INSERT INTO images(job_id, user_id, prompt, style_slug, model, file_path)"
+        " VALUES (NULL, ?, ?, ?, ?, ?)", (user["id"], prompt, row["style_slug"], model, path),
+    )
+    conn.commit()
+    return {"ok": True, "url": "/" + path}
+
+
+# =====================================================================
+#  Blocs
+# =====================================================================
+
+@app.get("/api/blocks")
+def list_blocks(request: Request):
+    user = security.require_user(request)
+    rows = db().execute(
+        "SELECT id, name, lang, variables_json, version, created_at FROM blocks"
+        " WHERE user_id = ? ORDER BY id DESC", (user["id"],),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/blocks")
+async def create_block(request: Request):
+    user = security.require_user(request)
+    form = await request.json()
+    result = blocks.create(user["id"], form.get("name", "Bloc"),
+                           form.get("lang", "html"), form.get("template", ""))
+    return {"ok": True, **result}
+
+
+@app.get("/api/blocks/{block_id}/preview")
+def preview_block(block_id: int, request: Request):
+    user = security.require_user(request)
+    row = db().execute("SELECT template FROM blocks WHERE id = ? AND user_id = ?",
+                       (block_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404)
+    return blocks.validate(row["template"])
+
+
+@app.post("/api/blocks/{block_id}/render")
+async def render_block(block_id: int, request: Request):
+    user = security.require_user(request)
+    form = await request.json()
+    try:
+        rendered = blocks.fill_and_save(user["id"], block_id, form.get("values", {}))
+    except ValueError as exc:
+        raise HTTPException(404, str(exc))
+    return {"ok": True, "rendered": rendered}
+
+
+@app.post("/api/blocks/{block_id}/ai-fill")
+async def ai_fill(block_id: int, request: Request):
+    """L'IA remplit uniquement les variables du bloc."""
+    user = security.require_user(request)
+    form = await request.json()
+    brief = form.get("brief", "")
+    row = db().execute("SELECT template, variables_json FROM blocks WHERE id = ? AND user_id = ?",
+                       (block_id, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404)
+    try:
+        variables = json.loads(row["variables_json"] or "[]")
+    except ValueError:
+        variables = blocks.extract_variables(row["template"])
+    raw = await dispatcher.chat([
+        {"role": "system", "content": "Tu remplis les variables d'un template validé."
+         " Réponds UNIQUEMENT en JSON : {\"var\": \"valeur\", ...}"},
+        {"role": "user", "content": f"Variables : {variables}\nBrief : {brief}"},
+    ], max_tokens=800)
+    try:
+        s, e = raw.find("{"), raw.rfind("}")
+        values = json.loads(raw[s:e + 1])
+    except (ValueError, TypeError):
+        values = {}
+    rendered = blocks.fill_and_save(user["id"], block_id, values)
+    return {"ok": True, "rendered": rendered, "values": values}
+
+
+# =====================================================================
+#  Admin, clés, stats, presets, paramètres
+# =====================================================================
+
+@app.get("/api/keys")
+def list_keys(request: Request):
+    security.require_admin(request)
+    return key_stats_snapshot()
+
+
+@app.post("/api/keys")
+async def add_key(request: Request):
+    user = security.require_admin(request)
+    form = await request.json()
+    conn = db()
+    count = conn.execute("SELECT COUNT(*) FROM api_keys").fetchone()[0]
+    if count >= config.MAX_KEYS:
+        raise HTTPException(400, f"Maximum {config.MAX_KEYS} clés")
+    key = (form.get("api_key") or "").strip()
+    if not key.startswith("sk-") and len(key) < 20:
+        raise HTTPException(400, "Clé invalide")
+    try:
+        conn.execute("INSERT INTO api_keys(user_id, label, api_key) VALUES (?, ?, ?)",
+                     (user["id"], form.get("label", f"Clé {count + 1}"), key))
+        conn.commit()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "Clé déjà enregistrée")
+    asyncio.ensure_future(dispatcher.refresh_keys())
+    return {"ok": True}
+
+
+@app.post("/api/keys/{key_id}/toggle")
+async def toggle_key(key_id: int, request: Request):
+    security.require_admin(request)
+    db().execute("UPDATE api_keys SET active = 1 - active WHERE id = ?", (key_id,))
+    db().commit()
+    asyncio.ensure_future(dispatcher.refresh_keys())
+    return {"ok": True}
+
+
+@app.delete("/api/keys/{key_id}")
+async def delete_key(key_id: int, request: Request):
+    security.require_admin(request)
+    db().execute("DELETE FROM key_stats WHERE key_id = ?", (key_id,))
+    db().execute("DELETE FROM api_keys WHERE id = ?", (key_id,))
+    db().commit()
+    asyncio.ensure_future(dispatcher.refresh_keys())
+    return {"ok": True}
+
+
+@app.get("/api/stats")
+def stats(request: Request):
+    security.require_user(request)
+    conn = db()
+    totals = dict(conn.execute(
+        "SELECT COUNT(*) AS req, SUM(ok) AS ok, AVG(latency_ms) AS latency,"
+        " SUM(tokens) AS tokens FROM request_log").fetchone())
+    daily = conn.execute(
+        "SELECT date(created_at) AS day, COUNT(*) AS n, SUM(ok) AS ok,"
+        " SUM(tokens) AS tokens FROM request_log"
+        " GROUP BY date(created_at) ORDER BY day DESC LIMIT 14").fetchall()
+    images_count = conn.execute("SELECT COUNT(*) FROM images").fetchone()[0]
+    by_model = conn.execute(
+        "SELECT model, COUNT(*) AS n FROM request_log GROUP BY model ORDER BY n DESC LIMIT 10"
+    ).fetchall()
+    return {"totals": totals, "daily": [dict(r) for r in daily],
+            "images": images_count, "by_model": [dict(r) for r in by_model],
+            "keys": key_stats_snapshot()}
+
+
+@app.get("/api/presets")
+def presets(request: Request, category: str | None = None):
+    security.require_user(request)
+    if category:
+        rows = db().execute("SELECT * FROM presets WHERE category = ? ORDER BY id",
+                            (category,)).fetchall()
+    else:
+        rows = db().execute("SELECT * FROM presets ORDER BY category, id").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/settings")
+def get_settings(request: Request):
+    security.require_admin(request)
+    rows = db().execute("SELECT key, value FROM settings ORDER BY key").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/settings")
+async def set_settings(request: Request):
+    security.require_admin(request)
+    form = await request.json()
+    conn = db()
+    for k, v in form.items():
+        if k in config.DEFAULT_SETTINGS:
+            conn.execute("INSERT INTO settings(key, value) VALUES (?, ?)"
+                         " ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                         (k, str(v)))
+    conn.commit()
+    return {"ok": True}
+
+
+@app.get("/api/evolution")
+def evolution(request: Request):
+    user = security.require_user(request)
+    rows = db().execute(
+        "SELECT kind, content, created_at FROM evolution_log WHERE user_id = ?"
+        " ORDER BY id DESC LIMIT 100", (user["id"],)).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/users")
+def users(request: Request):
+    security.require_admin(request)
+    rows = db().execute(
+        "SELECT id, username, email, role, onboarding_done, created_at FROM users"
+        " ORDER BY id").fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "app": "VOANH 2027"}
