@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VOANH 2027 LIGHT — Accès</title>
+<link rel="stylesheet" href="/static/css/hud.css">
+<style>
+  .light-auth{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+  .light-card{width:100%;max-width:520px;background:var(--panel,#141821);border:1px solid var(--line,#2a3346);
+    border-radius:14px;padding:28px;box-shadow:0 0 40px rgba(0,229,255,.12)}
+  .light-card h1{font-size:1.3rem;color:#00e5ff;margin:0 0 4px;letter-spacing:2px}
+  .light-card .sub{color:#8fa3c8;font-size:.85rem;margin-bottom:20px}
+  .tabs{display:flex;gap:8px;margin-bottom:18px}
+  .tabs button{flex:1;padding:10px;background:transparent;border:1px solid var(--line,#2a3346);
+    color:#8fa3c8;border-radius:8px;cursor:pointer;font-weight:600}
+  .tabs button.active{color:#00e5ff;border-color:#00e5ff;background:rgba(0,229,255,.08)}
+  .light-card label{display:block;color:#c9d6ee;font-size:.8rem;margin:12px 0 4px;letter-spacing:1px}
+  .light-card input,.light-card textarea{width:100%;box-sizing:border-box;background:#0b0f16;
+    border:1px solid var(--line,#2a3346);color:#eaf2ff;border-radius:8px;padding:10px;font-size:.95rem}
+  .light-card textarea{min-height:110px;font-family:monospace;font-size:.8rem;resize:vertical}
+  .light-card .hint{color:#5f7396;font-size:.72rem;margin-top:4px}
+  .btn-go{width:100%;margin-top:18px;padding:12px;background:linear-gradient(90deg,#00e5ff,#7c4dff);
+    border:none;color:#04121c;font-weight:800;border-radius:8px;cursor:pointer;letter-spacing:1px}
+  .err{color:#ff5c7a;font-size:.8rem;min-height:18px;margin-top:10px}
+  .hidden{display:none}
+</style>
+</head>
+<body class="light-auth">
+  <div class="light-card">
+    <h1>▮ VOANH 2027 — LIGHT</h1>
+    <div class="sub">Un chat. Tout se fait dans le chat. Multi-modal texte + image.</div>
+
+    <div class="tabs">
+      <button id="tab-login" class="active" onclick="sw('login')">Connexion</button>
+      <button id="tab-reg" onclick="sw('reg')">Inscription</button>
+    </div>
+
+    <form id="f-login" onsubmit="return doLogin(event)">
+      <label>PSEUDO</label>
+      <input id="l-user" autocomplete="username" required>
+      <label>MOT DE PASSE</label>
+      <input id="l-pass" type="password" autocomplete="current-password" required>
+      <div class="err" id="l-err"></div>
+      <button class="btn-go" type="submit">≫ ACCÉDER AU POSTE DE COMMANDEMENT</button>
+    </form>
+
+    <form id="f-reg" class="hidden" onsubmit="return doReg(event)">
+      <label>PSEUDO</label>
+      <input id="r-user" autocomplete="username" required minlength="2">
+      <label>MOT DE PASSE</label>
+      <input id="r-pass" type="password" required minlength="4">
+      <label>CLÉS API AGNES — une par ligne</label>
+      <textarea id="r-keys" placeholder="sk-...&#10;sk-...&#10;sk-..." required></textarea>
+      <div class="hint">Chaque clé = +1 rpm. 10 clés = 10 requêtes/minute en parallèle via le dispatcher.</div>
+      <div class="err" id="r-err"></div>
+      <button class="btn-go" type="submit">≫ CRÉER MON POSTE + TIROIR PRINCIPAL</button>
+    </form>
+  </div>
+
+<script>
+function sw(t){
+  document.getElementById('tab-login').classList.toggle('active', t==='login');
+  document.getElementById('tab-reg').classList.toggle('active', t==='reg');
+  document.getElementById('f-login').classList.toggle('hidden', t!=='login');
+  document.getElementById('f-reg').classList.toggle('hidden', t!=='reg');
+}
+async function post(url, body){
+  const r = await fetch(url, {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(body)});
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.detail || 'Erreur');
+  return j;
+}
+async function doLogin(e){
+  e.preventDefault();
+  document.getElementById('l-err').textContent='';
+  try{
+    await post('/api/light/login', {username: v('l-user'), password: v('l-pass')});
+    location.reload();
+  }catch(err){ document.getElementById('l-err').textContent = err.message; }
+  return false;
+}
+async function doReg(e){
+  e.preventDefault();
+  document.getElementById('r-err').textContent='';
+  try{
+    await post('/api/light/register', {username: v('r-user'), password: v('r-pass'), keys_text: v('r-keys')});
+    location.reload();
+  }catch(err){ document.getElementById('r-err').textContent = err.message; }
+  return false;
+}
+function v(id){ return document.getElementById(id).value; }
+</script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VOANH 2027 LIGHT — {% block title %}Chat{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="/static/css/hud.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+{% block head %}{% endblock %}
+</head>
+<body>
+<div class="scanlines" aria-hidden="true"></div>
+{% if user %}
+<nav class="hud-nav">
+  <div class="nav-brand"><i class="ti ti-cpu"></i> VOANH<span>2027</span> <span class="tag warn">LIGHT</span></div>
+  <div class="nav-links">
+    <a href="/" class="{% block nav_chat %}{% endblock %}"><i class="ti ti-message-chatbot"></i> Chat</a>
+    <a href="/dashboard" class="{% block nav_dash %}{% endblock %}"><i class="ti ti-chart-histogram"></i> Dashboard</a>
+  </div>
+  <div class="nav-user">
+    <span class="chip"><i class="ti ti-user"></i> {{ user.username }}</span>
+    <button onclick="logout()" class="btn ghost sm"><i class="ti ti-logout"></i></button>
+  </div>
+</nav>
+{% endif %}
+<main class="hud-main">
+{% block body %}{% endblock %}
+</main>
+<div id="toasts" class="toasts"></div>
+<script>
+async function logout(){ await fetch('/api/logout',{method:'POST'}); location.href='/'; }
+function toast(msg, kind='info'){
+  const t=document.createElement('div'); t.className='toast '+kind; t.textContent=msg;
+  document.getElementById('toasts').appendChild(t);
+  setTimeout(()=>t.remove(), 4200);
+}
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
